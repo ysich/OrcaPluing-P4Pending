@@ -1,0 +1,1273 @@
+const elements = {
+  workspaceMeta: document.getElementById('workspace-meta'),
+  workspaceSelect: document.getElementById('workspace-select'),
+  refreshButton: document.getElementById('refresh-button'),
+  getLatestButton: document.getElementById('get-latest-button'),
+  tabPending: document.getElementById('tab-pending'),
+  tabHistory: document.getElementById('tab-history'),
+  error: document.getElementById('error'),
+  summary: document.getElementById('summary'),
+  filter: document.getElementById('filter'),
+  changes: document.getElementById('changes'),
+  historyLoadMore: document.getElementById('history-load-more'),
+  empty: document.getElementById('empty'),
+  emptyTitle: document.getElementById('empty-title'),
+  emptyDescription: document.getElementById('empty-description'),
+  detail: document.getElementById('detail'),
+  diffBadges: document.getElementById('diff-badges'),
+  diffDivider: document.getElementById('diff-divider'),
+  diffDividerLabel: document.getElementById('diff-divider-label'),
+  diff: document.getElementById('diff'),
+  contextOpenFile: document.getElementById('context-open-file'),
+  detailHint: document.getElementById('detail-hint'),
+  loading: document.getElementById('loading'),
+  copyTip: document.getElementById('copy-tip'),
+  contextMenu: document.getElementById('context-menu'),
+  contextChangeLabel: document.getElementById('context-change-label'),
+  contextSubmit: document.getElementById('context-submit'),
+  contextCopy: document.getElementById('context-copy'),
+  submitModal: document.getElementById('submit-modal'),
+  submitForm: document.getElementById('submit-form'),
+  submitCl: document.getElementById('submit-cl'),
+  submitFileCount: document.getElementById('submit-file-count'),
+  submitDescription: document.getElementById('submit-description'),
+  submitError: document.getElementById('submit-error'),
+  submitCancel: document.getElementById('submit-cancel'),
+  submitConfirm: document.getElementById('submit-confirm'),
+  getLatestModal: document.getElementById('get-latest-modal'),
+  getLatestWorkspace: document.getElementById('get-latest-workspace'),
+  getLatestSummary: document.getElementById('get-latest-summary'),
+  getLatestOutput: document.getElementById('get-latest-output'),
+  getLatestBlocked: document.getElementById('get-latest-blocked'),
+  getLatestSelectAll: document.getElementById('get-latest-select-all'),
+  getLatestFileList: document.getElementById('get-latest-file-list'),
+  getLatestSelectionCount: document.getElementById('get-latest-selection-count'),
+  getLatestRevert: document.getElementById('get-latest-revert'),
+  getLatestFinalConfirm: document.getElementById('get-latest-final-confirm'),
+  getLatestFinalConfirmText: document.getElementById('get-latest-final-confirm-text'),
+  getLatestFinalCancel: document.getElementById('get-latest-final-cancel'),
+  getLatestFinalSubmit: document.getElementById('get-latest-final-submit'),
+  getLatestError: document.getElementById('get-latest-error'),
+  getLatestCancel: document.getElementById('get-latest-cancel'),
+  getLatestConfirm: document.getElementById('get-latest-confirm'),
+  toast: document.getElementById('toast')
+}
+
+const HISTORY_PAGE_SIZE = 100
+const HISTORY_MAX = 500
+
+let activeTab = 'pending'
+let selectedWorkspaceId = null
+let workspaceOptions = []
+
+let pendingSnapshot = null
+let pendingDiff = null
+let pendingSelectedId = null
+let pendingLoading = false
+let pendingDiffLoading = false
+let pendingError = null
+let pendingFilter = ''
+let pendingListRequestId = 0
+let pendingDiffRequestId = 0
+
+let historySnapshot = null
+let historyDiff = null
+let historySelectedId = null
+let historyLoading = false
+let historyDiffLoading = false
+let historyError = null
+let historyFilter = ''
+let historyLimit = HISTORY_PAGE_SIZE
+let historyListRequestId = 0
+let historyDiffRequestId = 0
+
+let toastTimer = null
+let copyTipTimer = null
+let contextTarget = null
+let submitTarget = null
+let submitBusy = false
+let getLatestBusy = false
+let getLatestSource = null
+let getLatestBlockedItems = []
+let getLatestSafeCount = 0
+let getLatestPendingRevertPaths = []
+
+function errorText(error) {
+  if (!(error instanceof Error)) return String(error)
+  return error.code ? `${error.message} (${error.code})` : error.message
+}
+
+function firstLine(value) {
+  const line = String(value || '').split('\n').find((part) => part.trim())?.trim()
+  return line || 'Changelist'
+}
+
+function changeLabel(change) {
+  return change.isDefault ? 'Default changelist' : `CL ${change.id}`
+}
+
+function createBadge(text, tone) {
+  const badge = document.createElement('span')
+  badge.className = `badge${tone ? ` ${tone}` : ''}`
+  badge.textContent = text
+  return badge
+}
+
+function activeSnapshot() {
+  return activeTab === 'pending' ? pendingSnapshot : historySnapshot
+}
+
+function activeDiff() {
+  return activeTab === 'pending' ? pendingDiff : historyDiff
+}
+
+function activeSelectedId() {
+  return activeTab === 'pending' ? pendingSelectedId : historySelectedId
+}
+
+function activeLoading() {
+  return activeTab === 'pending' ? pendingLoading : historyLoading
+}
+
+function activeDiffLoading() {
+  return activeTab === 'pending' ? pendingDiffLoading : historyDiffLoading
+}
+
+function activeError() {
+  return activeTab === 'pending' ? pendingError : historyError
+}
+
+function activeQuery() {
+  return activeTab === 'pending' ? pendingFilter : historyFilter
+}
+
+function showToast(message) {
+  elements.toast.textContent = message
+  elements.toast.classList.add('show')
+  if (toastTimer) window.clearTimeout(toastTimer)
+  toastTimer = window.setTimeout(() => {
+    elements.toast.classList.remove('show')
+  }, 1800)
+}
+
+function showCopyTip(message, x, y) {
+  const tip = elements.copyTip
+  tip.textContent = message
+  tip.classList.add('show')
+
+  const rect = tip.getBoundingClientRect()
+  const left = Math.min(window.innerWidth - rect.width - 8, Math.max(8, x - 12))
+  const top = Math.max(8, y - rect.height - 10)
+  tip.style.left = `${left}px`
+  tip.style.top = `${top}px`
+
+  if (copyTipTimer) window.clearTimeout(copyTipTimer)
+  copyTipTimer = window.setTimeout(() => {
+    tip.classList.remove('show')
+  }, 1500)
+}
+
+async function writeClipboard(value) {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(value)
+      return
+    }
+  } catch {
+    // Use the legacy path when the plugin frame blocks the Clipboard API.
+  }
+
+  const textarea = document.createElement('textarea')
+  textarea.value = value
+  textarea.setAttribute('readonly', '')
+  textarea.style.position = 'fixed'
+  textarea.style.left = '-9999px'
+  textarea.style.top = '0'
+  document.body.appendChild(textarea)
+  textarea.select()
+  const copied = document.execCommand('copy')
+  textarea.remove()
+  if (!copied) throw new Error('Clipboard write was refused')
+}
+
+function hideContextMenu() {
+  elements.contextMenu.hidden = true
+  contextTarget = null
+}
+
+function positionContextMenu(event) {
+  const rect = elements.contextMenu.getBoundingClientRect()
+  const left = Math.min(window.innerWidth - rect.width - 8, Math.max(8, event.clientX))
+  const top = Math.min(window.innerHeight - rect.height - 8, Math.max(8, event.clientY))
+  elements.contextMenu.style.left = `${left}px`
+  elements.contextMenu.style.top = `${top}px`
+}
+
+function showContextMenu(change, event, row, kind) {
+  contextTarget = { change, row, kind }
+  const suffix = kind === 'pending'
+    ? `${change.files.length} 个文件`
+    : 'History · 只读'
+  elements.contextChangeLabel.textContent = `${changeLabel(change)} · ${suffix}`
+  elements.contextOpenFile.hidden = true
+  elements.contextCopy.hidden = false
+  elements.contextSubmit.hidden = kind !== 'pending'
+  elements.contextSubmit.disabled =
+    kind !== 'pending' || change.isDefault || change.files.length === 0
+  elements.contextSubmit.title = elements.contextSubmit.disabled
+    ? 'Submit 只适用于非空 numbered pending changelist'
+    : '编辑描述并提交该 changelist'
+  elements.contextMenu.hidden = false
+  positionContextMenu(event)
+}
+
+function showDiffContextMenu(section, event) {
+  const file = activeDiff()?.files.find((item) => item.depotPath === section.depotPath)
+  const canOpen =
+    activeTab === 'pending' &&
+    Boolean(file?.localPath) &&
+    !section.action.toLowerCase().includes('delete')
+  contextTarget = { kind: 'diff', section, file }
+  elements.contextChangeLabel.textContent = section.displayPath || section.depotPath || 'Diff file'
+  elements.contextSubmit.hidden = true
+  elements.contextCopy.hidden = true
+  elements.contextOpenFile.hidden = false
+  elements.contextOpenFile.disabled = !canOpen
+  elements.contextOpenFile.title = canOpen
+    ? '在 Orca 中打开当前工作区文件'
+    : activeTab === 'history'
+      ? 'History 只读，不能打开历史版本'
+      : '该文件没有可打开的本地路径'
+  elements.contextMenu.hidden = false
+  positionContextMenu(event)
+}
+
+function showSubmitError(message) {
+  elements.submitError.textContent = message
+  elements.submitError.hidden = false
+}
+
+function openSubmitModal(change) {
+  if (change.isDefault || change.files.length === 0) return
+  submitTarget = change
+  elements.submitCl.textContent = changeLabel(change)
+  elements.submitFileCount.textContent = `${change.files.length} 个文件`
+  elements.submitDescription.value = change.description
+  elements.submitError.textContent = ''
+  elements.submitError.hidden = true
+  elements.submitConfirm.disabled = false
+  elements.submitConfirm.textContent = '确认 Submit'
+  elements.submitCancel.disabled = false
+  elements.submitModal.hidden = false
+  window.setTimeout(() => {
+    elements.submitDescription.focus()
+    elements.submitDescription.setSelectionRange(
+      elements.submitDescription.value.length,
+      elements.submitDescription.value.length
+    )
+  }, 0)
+}
+
+function closeSubmitModal() {
+  if (submitBusy) return
+  elements.submitModal.hidden = true
+  submitTarget = null
+}
+
+function activeWorkspaceSource() {
+  return activeSnapshot() ?? pendingSnapshot ?? historySnapshot
+}
+
+function workspaceOptionLabel(workspace) {
+  return workspace.name || workspace.displayName || workspace.path || workspace.id
+}
+
+function selectWorkspaceOption(workspaceId) {
+  if (!workspaceId) return
+  const option = Array.from(elements.workspaceSelect.options).find(
+    (item) => item.value === workspaceId
+  )
+  if (option) elements.workspaceSelect.value = workspaceId
+}
+
+function renderWorkspaceOptions(workspaces, preferredWorkspaceId) {
+  workspaceOptions = (Array.isArray(workspaces) ? workspaces : []).filter(
+    (workspace) =>
+      workspace?.id &&
+      workspace.path &&
+      (!workspace.hostId || workspace.hostId === 'local')
+  )
+  elements.workspaceSelect.replaceChildren()
+
+  for (const workspace of workspaceOptions) {
+    const option = document.createElement('option')
+    option.value = workspace.id
+    option.textContent = workspaceOptionLabel(workspace)
+    option.title = workspace.path
+    elements.workspaceSelect.append(option)
+  }
+
+  const nextId =
+    workspaceOptions.find((workspace) => workspace.id === preferredWorkspaceId)?.id ??
+    workspaceOptions[0]?.id ??
+    null
+  selectedWorkspaceId = nextId
+  selectWorkspaceOption(nextId)
+  elements.workspaceSelect.hidden = workspaceOptions.length === 0
+}
+
+async function refreshWorkspaceOptions(preferredWorkspaceId = selectedWorkspaceId) {
+  try {
+    const answer = await orca.plugin.request('p4.workspace.list', undefined, {
+      timeoutMs: 120000
+    })
+    renderWorkspaceOptions(
+      answer?.workspaces,
+      preferredWorkspaceId ?? answer?.currentWorkspaceId ?? null
+    )
+  } catch (error) {
+    if (workspaceOptions.length === 0) elements.workspaceSelect.hidden = true
+    console.warn('Unable to load Orca workspaces', error)
+  }
+}
+
+function clearWorkspaceData() {
+  pendingListRequestId += 1
+  pendingDiffRequestId += 1
+  historyListRequestId += 1
+  historyDiffRequestId += 1
+  pendingSnapshot = null
+  pendingDiff = null
+  pendingSelectedId = null
+  pendingLoading = false
+  pendingDiffLoading = false
+  pendingError = null
+  historySnapshot = null
+  historyDiff = null
+  historySelectedId = null
+  historyLoading = false
+  historyDiffLoading = false
+  historyError = null
+}
+
+async function switchWorkspace(workspaceId) {
+  if (!workspaceId) return
+  await refreshWorkspaceOptions(workspaceId)
+  clearWorkspaceData()
+  await refreshActive()
+}
+
+function selectedGetLatestPaths() {
+  return Array.from(
+    elements.getLatestFileList.querySelectorAll('input[data-depot-path]:checked')
+  )
+    .map((input) => input.dataset.depotPath)
+    .filter(Boolean)
+}
+
+function hideGetLatestFinalConfirmation() {
+  getLatestPendingRevertPaths = []
+  elements.getLatestFinalConfirm.hidden = true
+  elements.getLatestFinalConfirmText.textContent = ''
+  elements.getLatestFinalSubmit.disabled = false
+  elements.getLatestFinalCancel.disabled = false
+}
+
+function beginGetLatestRevert() {
+  if (getLatestBusy || !getLatestSource) return
+  const depotPaths = selectedGetLatestPaths()
+  if (depotPaths.length === 0) {
+    showToast('请至少选择一个文件。')
+    return
+  }
+
+  getLatestPendingRevertPaths = depotPaths
+  elements.getLatestFinalConfirmText.textContent =
+    `将永久放弃 ${depotPaths.length} 个文件的本地修改，并强制更新到远端版本。此操作不可撤销。`
+  elements.getLatestFinalConfirm.hidden = false
+  elements.getLatestFinalSubmit.disabled = false
+  elements.getLatestFinalCancel.disabled = false
+  elements.getLatestFinalConfirm.scrollIntoView?.({ block: 'nearest' })
+}
+
+function updateGetLatestSelection() {
+  const boxes = Array.from(
+    elements.getLatestFileList.querySelectorAll('input[data-depot-path]')
+  )
+  const selected = boxes.filter((input) => input.checked).length
+  elements.getLatestSelectionCount.textContent = `${selected} / ${boxes.length} 个文件`
+  elements.getLatestSelectAll.checked = boxes.length > 0 && selected === boxes.length
+  elements.getLatestSelectAll.indeterminate = selected > 0 && selected < boxes.length
+  elements.getLatestRevert.disabled = getLatestBusy || selected === 0
+  elements.getLatestRevert.textContent = selected > 0
+    ? `恢复选中并强制更新 (${selected})`
+    : '恢复选中并强制更新'
+}
+
+function renderGetLatestBlockedItems(items) {
+  getLatestBlockedItems = (Array.isArray(items) ? items : []).filter(
+    (item) => item?.blocked && item.depotPath
+  )
+  elements.getLatestFileList.replaceChildren()
+
+  for (const item of getLatestBlockedItems) {
+    const label = document.createElement('label')
+    label.className = 'restore-file-row'
+
+    const checkbox = document.createElement('input')
+    checkbox.type = 'checkbox'
+    checkbox.checked = true
+    checkbox.dataset.depotPath = item.depotPath
+    checkbox.title = item.depotPath
+    checkbox.addEventListener('change', () => {
+      hideGetLatestFinalConfirmation()
+      updateGetLatestSelection()
+    })
+
+    const copy = document.createElement('span')
+    copy.className = 'restore-file-copy'
+
+    const filePath = document.createElement('span')
+    filePath.className = 'restore-file-path'
+    filePath.textContent = item.localPath || item.depotPath
+    filePath.title = item.depotPath
+
+    const reason = document.createElement('span')
+    reason.className = 'restore-file-reason'
+    reason.textContent = item.reason || '本地修改阻止更新'
+
+    copy.append(filePath, reason)
+    label.append(checkbox, copy)
+    elements.getLatestFileList.append(label)
+  }
+
+  elements.getLatestBlocked.hidden = getLatestBlockedItems.length === 0
+  elements.getLatestSelectAll.checked = getLatestBlockedItems.length > 0
+  elements.getLatestSelectAll.indeterminate = false
+  updateGetLatestSelection()
+}
+
+function resetGetLatestPreview() {
+  hideGetLatestFinalConfirmation()
+  getLatestBlockedItems = []
+  getLatestSafeCount = 0
+  elements.getLatestBlocked.hidden = true
+  elements.getLatestFileList.replaceChildren()
+  elements.getLatestSelectAll.checked = true
+  elements.getLatestSelectAll.indeterminate = false
+  elements.getLatestSelectionCount.textContent = ''
+  elements.getLatestRevert.disabled = true
+  elements.getLatestRevert.textContent = '恢复选中并强制更新'
+}
+
+function closeGetLatestModal() {
+  if (getLatestBusy) return
+  elements.getLatestModal.hidden = true
+  getLatestSource = null
+  resetGetLatestPreview()
+}
+
+async function previewGetLatest(workspaceId) {
+  getLatestBusy = true
+  getLatestSafeCount = 0
+  elements.getLatestButton.disabled = true
+  elements.getLatestConfirm.disabled = true
+  elements.getLatestRevert.disabled = true
+  elements.getLatestError.hidden = true
+
+  try {
+    const answer = await orca.plugin.request(
+      'p4.getLatest',
+      { workspaceId, dryRun: true },
+      { timeoutMs: 120000 }
+    )
+    const blockedOnly = answer.affectedCount === 0 && answer.blockedCount > 0
+    getLatestSafeCount = answer.affectedCount
+    elements.getLatestSummary.className =
+      `badge${answer.blockedCount > 0 ? ' warning' : ''}`
+    elements.getLatestSummary.textContent = blockedOnly
+      ? `无可安全更新 · ${answer.blockedCount} 个本地改动`
+      : `可更新 ${answer.affectedCount} · 需注意 ${answer.blockedCount}`
+    elements.getLatestOutput.textContent =
+      answer.output || answer.lines.slice(0, 80).join('\n') || '没有文件需要更新。'
+    renderGetLatestBlockedItems(answer.items)
+    elements.getLatestConfirm.disabled = answer.affectedCount === 0
+    elements.getLatestConfirm.textContent = answer.affectedCount === 0
+      ? answer.blockedCount > 0
+        ? '无可安全更新'
+        : '已是最新'
+      : '确认 Get Latest'
+  } catch (error) {
+    getLatestSafeCount = 0
+    resetGetLatestPreview()
+    elements.getLatestSummary.textContent = '预览失败'
+    elements.getLatestOutput.textContent = ''
+    elements.getLatestError.textContent = errorText(error)
+    elements.getLatestError.hidden = false
+  } finally {
+    getLatestBusy = false
+    elements.getLatestButton.disabled = activeLoading()
+    updateGetLatestSelection()
+  }
+}
+
+function openGetLatestModal() {
+  const source = activeWorkspaceSource()
+  if (!source) {
+    showToast('当前没有可用的 Orca workspace。')
+    return
+  }
+
+  getLatestSource = source.workspace
+  resetGetLatestPreview()
+  elements.getLatestWorkspace.textContent = source.workspace.name
+  elements.getLatestSummary.className = 'badge'
+  elements.getLatestSummary.textContent = '正在预览…'
+  elements.getLatestOutput.textContent = ''
+  elements.getLatestError.hidden = true
+  elements.getLatestConfirm.disabled = true
+  elements.getLatestConfirm.textContent = '确认 Get Latest'
+  elements.getLatestCancel.disabled = false
+  elements.getLatestModal.hidden = false
+  void previewGetLatest(source.workspace.id)
+}
+
+async function runGetLatest() {
+  if (getLatestBusy || !getLatestSource) return
+  const source = getLatestSource
+  getLatestBusy = true
+  elements.getLatestButton.disabled = true
+  elements.getLatestConfirm.disabled = true
+  elements.getLatestRevert.disabled = true
+  elements.getLatestCancel.disabled = true
+  elements.getLatestConfirm.textContent = '同步中…'
+  elements.getLatestError.hidden = true
+
+  try {
+    const answer = await orca.plugin.request(
+      'p4.getLatest',
+      { workspaceId: source.id, dryRun: false },
+      { timeoutMs: 120000 }
+    )
+    elements.getLatestModal.hidden = true
+    getLatestSource = null
+    resetGetLatestPreview()
+    showToast(
+      answer.blockedCount > 0
+        ? `Get Latest：更新 ${answer.affectedCount} 个，${answer.blockedCount} 个未覆盖`
+        : `Get Latest 完成：更新 ${answer.affectedCount} 个文件`
+    )
+    pendingSnapshot = null
+    pendingDiff = null
+    pendingSelectedId = null
+    historySnapshot = null
+    historyDiff = null
+    historySelectedId = null
+    await refreshActive()
+  } catch (error) {
+    elements.getLatestError.textContent = errorText(error)
+    elements.getLatestError.hidden = false
+  } finally {
+    getLatestBusy = false
+    elements.getLatestButton.disabled = activeLoading()
+    if (!elements.getLatestModal.hidden) {
+      elements.getLatestCancel.disabled = false
+      elements.getLatestConfirm.textContent = '确认 Get Latest'
+      elements.getLatestConfirm.disabled = getLatestSafeCount === 0
+      updateGetLatestSelection()
+    }
+  }
+}
+
+async function revertSelectedAndSync(depotPaths) {
+  if (getLatestBusy || !getLatestSource) return
+  if (!Array.isArray(depotPaths) || depotPaths.length === 0) return
+  const source = getLatestSource
+
+  getLatestBusy = true
+  elements.getLatestButton.disabled = true
+  elements.getLatestConfirm.disabled = true
+  elements.getLatestRevert.disabled = true
+  elements.getLatestCancel.disabled = true
+  elements.getLatestFinalSubmit.disabled = true
+  elements.getLatestFinalCancel.disabled = true
+  elements.getLatestRevert.textContent = '恢复中…'
+  elements.getLatestError.hidden = true
+
+  try {
+    const answer = await orca.plugin.request(
+      'p4.getLatest.revert',
+      { workspaceId: source.id, depotPaths },
+      { timeoutMs: 120000 }
+    )
+    elements.getLatestModal.hidden = true
+    getLatestSource = null
+    resetGetLatestPreview()
+    showToast(
+      `已恢复 ${answer.revertedCount} 个，强制更新 ${answer.syncedCount} 个文件`
+    )
+    pendingSnapshot = null
+    pendingDiff = null
+    pendingSelectedId = null
+    historySnapshot = null
+    historyDiff = null
+    historySelectedId = null
+    await refreshActive()
+  } catch (error) {
+    elements.getLatestError.textContent = errorText(error)
+    elements.getLatestError.hidden = false
+  } finally {
+    getLatestBusy = false
+    elements.getLatestButton.disabled = activeLoading()
+    if (!elements.getLatestModal.hidden) {
+      elements.getLatestCancel.disabled = false
+      elements.getLatestConfirm.disabled = getLatestSafeCount === 0
+      elements.getLatestConfirm.textContent = '确认 Get Latest'
+      if (!elements.getLatestFinalConfirm.hidden) {
+        elements.getLatestFinalSubmit.disabled = false
+        elements.getLatestFinalCancel.disabled = false
+      }
+      updateGetLatestSelection()
+    }
+  }
+}
+
+async function submitCurrentChange() {
+  if (submitBusy || !pendingSnapshot || !submitTarget) return
+  const target = submitTarget
+  const description = elements.submitDescription.value.trim()
+  if (!description) {
+    showSubmitError('提交描述不能为空。')
+    elements.submitDescription.focus()
+    return
+  }
+
+  submitBusy = true
+  elements.submitError.hidden = true
+  elements.submitConfirm.disabled = true
+  elements.submitCancel.disabled = true
+  elements.submitConfirm.textContent = '提交中…'
+
+  try {
+    const answer = await orca.plugin.request(
+      'p4.pending.submit',
+      {
+        workspaceId: pendingSnapshot.workspace.id,
+        changeId: target.id,
+        description
+      },
+      { timeoutMs: 120000 }
+    )
+    elements.submitModal.hidden = true
+    submitTarget = null
+    historySnapshot = null
+    historyDiff = null
+    historySelectedId = null
+    showToast(`✓ 已提交 CL ${answer.submittedChangeId}`)
+    await refreshPending()
+  } catch (error) {
+    showSubmitError(errorText(error))
+  } finally {
+    submitBusy = false
+    if (!elements.submitModal.hidden) {
+      elements.submitConfirm.disabled = false
+      elements.submitCancel.disabled = false
+      elements.submitConfirm.textContent = '确认 Submit'
+    }
+  }
+}
+
+async function copyClId(changeId, event, row) {
+  const value = changeId === 'default' ? 'default' : changeId
+  try {
+    await writeClipboard(value)
+    const hint = row?.querySelector('.copy-hint')
+    if (hint) {
+      hint.textContent = '✓ 已复制'
+      row.classList.add('copied')
+      window.setTimeout(() => {
+        hint.textContent = '右键菜单'
+        row.classList.remove('copied')
+      }, 1500)
+    }
+    showCopyTip(`✓ 已复制 CL ${value}`, event.clientX, event.clientY)
+  } catch (error) {
+    showToast(`复制失败：${errorText(error)}`)
+  }
+}
+
+function filteredChanges() {
+  const changes = activeSnapshot()?.changes ?? []
+  const query = activeQuery().trim().toLowerCase()
+  if (!query) return changes
+
+  return changes.filter((change) => {
+    if (change.id.toLowerCase().includes(query)) return true
+    if (change.description.toLowerCase().includes(query)) return true
+    if (activeTab === 'pending') {
+      return change.files.some(
+        (file) =>
+          file.displayPath.toLowerCase().includes(query) ||
+          file.depotPath.toLowerCase().includes(query)
+      )
+    }
+    return false
+  })
+}
+
+function renderTabs() {
+  const pending = activeTab === 'pending'
+  elements.tabPending.classList.toggle('active', pending)
+  elements.tabHistory.classList.toggle('active', !pending)
+  elements.tabPending.setAttribute('aria-selected', pending ? 'true' : 'false')
+  elements.tabHistory.setAttribute('aria-selected', pending ? 'false' : 'true')
+  elements.filter.placeholder = pending
+    ? '按 CL、描述或文件过滤'
+    : '按 CL 或提交描述过滤'
+}
+
+function renderSummary() {
+  const source = activeSnapshot()
+  elements.summary.replaceChildren()
+
+  if (source) {
+    elements.summary.append(
+      createBadge(
+        `${source.changes.length} 个 ${activeTab === 'pending' ? 'pending CL' : 'submitted CL'}`,
+        'accent'
+      )
+    )
+    if (activeTab === 'pending') {
+      const fileCount = source.changes.reduce((sum, change) => sum + change.files.length, 0)
+      elements.summary.append(createBadge(`${fileCount} 个文件`))
+    } else if (activeDiff()) {
+      elements.summary.append(createBadge(`${activeDiff().fileCount} 个文件`))
+    }
+    if (source.truncated) {
+      const label = activeTab === 'history'
+        ? historyLimit >= HISTORY_MAX
+          ? '已达到 500 条上限'
+          : '还有更多'
+        : '列表已截断'
+      elements.summary.append(createBadge(label, 'warning'))
+    }
+  }
+
+  const diff = activeDiff()
+  elements.diffBadges.replaceChildren()
+  if (diff?.binaryFileCount > 0) {
+    elements.diffBadges.append(createBadge(`${diff.binaryFileCount} 个二进制`, 'warning'))
+  }
+  if (diff?.truncated) elements.diffBadges.append(createBadge('Diff 已截断', 'warning'))
+}
+
+function renderChanges() {
+  const changes = filteredChanges()
+  const selected = activeSelectedId()
+  const kind = activeTab
+  elements.changes.replaceChildren()
+
+  for (const change of changes) {
+    const row = document.createElement('div')
+    row.className = `change-item${change.id === selected ? ' current' : ''}`
+    row.dataset.changeId = change.id
+    row.tabIndex = 0
+    row.setAttribute('role', 'button')
+    row.setAttribute('aria-current', change.id === selected ? 'true' : 'false')
+    row.title = '左键查看 diff，右键打开菜单'
+
+    const title = document.createElement('div')
+    title.className = 'change-title'
+    title.textContent = kind === 'pending'
+      ? `${changeLabel(change)} · ${change.files.length} 个文件`
+      : `${changeLabel(change)} · History`
+
+    const description = document.createElement('div')
+    description.className = 'change-description'
+    description.textContent = firstLine(change.description)
+
+    const meta = document.createElement('div')
+    meta.className = 'change-meta'
+    const date = document.createElement('span')
+    date.textContent = change.date || (kind === 'pending' ? 'Pending' : 'Submitted')
+    const hint = document.createElement('span')
+    hint.className = 'copy-hint'
+    hint.textContent = '右键菜单'
+    meta.append(date, hint)
+
+    row.append(title, description, meta)
+    row.addEventListener('click', () => void chooseChange(change.id))
+    row.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault()
+        void chooseChange(change.id)
+      }
+    })
+    row.addEventListener('contextmenu', (event) => {
+      event.preventDefault()
+      event.stopPropagation()
+      showContextMenu(change, event, row, kind)
+    })
+
+    elements.changes.append(row)
+  }
+
+  const showEmpty = Boolean(activeSnapshot()) && changes.length === 0
+  elements.empty.hidden = !showEmpty
+  if (showEmpty) {
+    const filtered = Boolean(activeQuery().trim())
+    if (filtered) {
+      elements.emptyTitle.textContent = '没有匹配的 changelist'
+      elements.emptyDescription.textContent = '清空过滤条件，或尝试其他 CL 或描述。'
+    } else if (kind === 'history') {
+      elements.emptyTitle.textContent = '没有提交历史'
+      elements.emptyDescription.textContent = '当前 P4 client/user 暂无 submitted changelist。'
+    } else {
+      elements.emptyTitle.textContent = '没有 pending changelist'
+      elements.emptyDescription.textContent = '修改工作区文件后点击刷新。'
+    }
+  }
+}
+
+function appendDiffLines(container, text) {
+  const lines = String(text || '').replace(/\r\n/g, '\n').split('\n')
+  const fragment = document.createDocumentFragment()
+  for (const line of lines) {
+    if (line.startsWith('--- ') || line.startsWith('+++ ') || line.startsWith('==== ')) {
+      continue
+    }
+    const row = document.createElement('span')
+    let kind = ''
+    if (line.startsWith('@@')) {
+      kind = ' diff-hunk'
+    } else if (line.startsWith('+')) {
+      kind = ' diff-add'
+    } else if (line.startsWith('-')) {
+      kind = ' diff-delete'
+    }
+    row.className = `diff-line${kind}`
+    row.textContent = line || ' '
+    fragment.append(row)
+  }
+  container.append(fragment)
+}
+
+function appendDiff(diff) {
+  elements.diff.replaceChildren()
+  if (!diff) {
+    const empty = document.createElement('span')
+    empty.className = 'diff-line diff-meta'
+    empty.textContent = activeDiffLoading() ? '正在加载 diff…' : '没有可显示的 diff。'
+    elements.diff.append(empty)
+    return
+  }
+
+  const sections = Array.isArray(diff.sections) && diff.sections.length > 0
+    ? diff.sections
+    : diff.text
+      ? [{
+          key: `${diff.changeId}-all`,
+          displayPath: 'Diff',
+          action: '',
+          fileType: '',
+          binary: false,
+          text: diff.text,
+          truncated: diff.truncated
+        }]
+      : []
+
+  if (sections.length === 0) {
+    const empty = document.createElement('span')
+    empty.className = 'diff-line diff-meta'
+    empty.textContent = '没有可显示的 diff。'
+    elements.diff.append(empty)
+    return
+  }
+
+  sections.forEach((section) => {
+    const details = document.createElement('details')
+    details.className = 'diff-section'
+
+    const summary = document.createElement('summary')
+    const copy = document.createElement('div')
+    copy.className = 'diff-file-copy'
+    const title = document.createElement('div')
+    title.className = 'diff-file-title'
+    title.textContent = section.displayPath || section.depotPath || 'Diff'
+    const meta = document.createElement('div')
+    meta.className = 'diff-file-meta'
+    meta.textContent = [
+      section.action,
+      section.fileType,
+      section.binary ? 'binary' : '',
+      section.truncated ? 'truncated' : ''
+    ].filter(Boolean).join(' · ') || 'diff'
+    copy.append(title, meta)
+    summary.append(copy)
+
+    const content = document.createElement('pre')
+    content.className = 'diff-content'
+    appendDiffLines(content, section.text || 'No textual diff is available.')
+    details.addEventListener('contextmenu', (event) => {
+      event.preventDefault()
+      event.stopPropagation()
+      showDiffContextMenu(section, event)
+    })
+    details.append(summary, content)
+    elements.diff.append(details)
+  })
+}
+
+function renderDetail() {
+  const source = activeSnapshot()
+  const diff = activeDiff()
+  const selected = source?.changes.find((change) => change.id === activeSelectedId())
+  elements.detail.hidden = !selected
+  elements.diffDivider.hidden = !selected
+  if (!selected) return
+
+  elements.diffDividerLabel.textContent = activeTab === 'pending'
+    ? `DIFF · ${changeLabel(selected)}`
+    : 'DIFF · HISTORY'
+  elements.detailHint.textContent = activeTab === 'pending'
+    ? '点击 diff 文件标题展开/收起；右键 pending diff 可打开文件。'
+    : 'History 只读；右键历史行可复制 changelist number。'
+
+  appendDiff(diff)
+}
+
+function renderState() {
+  const source = activeSnapshot() ?? pendingSnapshot ?? historySnapshot
+  elements.workspaceMeta.textContent = source
+    ? `${source.workspace.name} · ${source.client} · ${source.user}`
+    : '当前 Orca workspace'
+
+  const error = activeError()
+  elements.error.hidden = !error
+  elements.error.textContent = error || ''
+  elements.refreshButton.disabled = activeLoading()
+  elements.getLatestButton.disabled = activeLoading() || getLatestBusy
+  elements.loading.hidden = !(activeLoading() && !activeSnapshot())
+  elements.filter.value = activeQuery()
+
+  renderTabs()
+  renderSummary()
+  renderChanges()
+  renderLoadMore()
+  renderDetail()
+}
+
+function renderLoadMore() {
+  const source = historySnapshot
+  const show =
+    activeTab === 'history' &&
+    Boolean(source) &&
+    source.truncated &&
+    historyLimit < HISTORY_MAX
+  elements.historyLoadMore.hidden = !show
+  elements.historyLoadMore.disabled = historyLoading
+  elements.historyLoadMore.textContent = historyLoading
+    ? '加载更多…'
+    : '查看更多 submitted CL'
+}
+
+function switchTab(tab) {
+  if (activeTab === tab) return
+  activeTab = tab
+  hideContextMenu()
+  renderState()
+  if (tab === 'history' && !historySnapshot && !historyLoading) {
+    void refreshHistory({ reset: true, preserveSelection: false })
+  }
+}
+
+async function chooseChange(changeId) {
+  const source = activeSnapshot()
+  if (!source) return
+  if (activeTab === 'pending') {
+    if (changeId === pendingSelectedId && pendingDiff) return
+    await loadPendingDiff(source.workspace.id, changeId)
+  } else if (changeId !== historySelectedId || !historyDiff) {
+    await loadHistoryDiff(source.workspace.id, changeId)
+  }
+}
+
+async function loadPendingDiff(workspaceId, changeId) {
+  const requestId = ++pendingDiffRequestId
+  pendingSelectedId = changeId
+  pendingDiff = null
+  pendingDiffLoading = true
+  pendingError = null
+  renderState()
+
+  try {
+    const answer = await orca.plugin.request(
+      'p4.pending.diff',
+      { workspaceId, changeId },
+      { timeoutMs: 120000 }
+    )
+    if (requestId !== pendingDiffRequestId) return
+    pendingDiff = answer
+  } catch (error) {
+    if (requestId !== pendingDiffRequestId) return
+    pendingError = errorText(error)
+  } finally {
+    if (requestId === pendingDiffRequestId) {
+      pendingDiffLoading = false
+      renderState()
+    }
+  }
+}
+
+async function loadHistoryDiff(workspaceId, changeId) {
+  const requestId = ++historyDiffRequestId
+  historySelectedId = changeId
+  historyDiff = null
+  historyDiffLoading = true
+  historyError = null
+  renderState()
+
+  try {
+    const answer = await orca.plugin.request(
+      'p4.history.diff',
+      { workspaceId, changeId },
+      { timeoutMs: 120000 }
+    )
+    if (requestId !== historyDiffRequestId) return
+    historyDiff = answer
+  } catch (error) {
+    if (requestId !== historyDiffRequestId) return
+    historyError = errorText(error)
+  } finally {
+    if (requestId === historyDiffRequestId) {
+      historyDiffLoading = false
+      renderState()
+    }
+  }
+}
+
+async function refreshPending() {
+  const requestId = ++pendingListRequestId
+  pendingDiffRequestId += 1
+  pendingLoading = true
+  pendingDiffLoading = false
+  pendingError = null
+  pendingDiff = null
+  if (activeTab === 'pending') renderState()
+
+  try {
+    const input = selectedWorkspaceId ? { workspaceId: selectedWorkspaceId } : undefined
+    const answer = await orca.plugin.request('p4.pending.list', input, { timeoutMs: 120000 })
+    if (requestId !== pendingListRequestId) return
+
+    selectedWorkspaceId = answer.workspace.id
+    selectWorkspaceOption(selectedWorkspaceId)
+    pendingSnapshot = answer
+    pendingSelectedId = answer.suggestedChangeId
+    pendingLoading = false
+    if (activeTab === 'pending') renderState()
+
+    if (pendingSelectedId) await loadPendingDiff(answer.workspace.id, pendingSelectedId)
+  } catch (error) {
+    if (requestId !== pendingListRequestId) return
+    pendingError = errorText(error)
+  } finally {
+    if (requestId === pendingListRequestId) {
+      pendingLoading = false
+      if (activeTab === 'pending') renderState()
+    }
+  }
+}
+
+async function refreshHistory(options = {}) {
+  const reset = options.reset === true
+  const preserveSelection = options.preserveSelection !== false
+  if (reset) {
+    historyLimit = HISTORY_PAGE_SIZE
+    historySelectedId = null
+    historyDiff = null
+  }
+
+  const requestId = ++historyListRequestId
+  historyDiffRequestId += 1
+  const previousSelectedId = historySelectedId
+  const previousDiff = historyDiff
+  historyLoading = true
+  historyDiffLoading = false
+  historyError = null
+  if (activeTab === 'history') renderState()
+
+  try {
+    const input = selectedWorkspaceId
+      ? { workspaceId: selectedWorkspaceId, limit: historyLimit }
+      : { limit: historyLimit }
+    const answer = await orca.plugin.request(
+      'p4.history.list',
+      input,
+      { timeoutMs: 120000 }
+    )
+    if (requestId !== historyListRequestId) return
+
+    selectedWorkspaceId = answer.workspace.id
+    selectWorkspaceOption(selectedWorkspaceId)
+    historySnapshot = answer
+    historyLimit = answer.limit ?? historyLimit
+    const keepSelection =
+      preserveSelection &&
+      previousSelectedId &&
+      answer.changes.some((change) => change.id === previousSelectedId)
+    const nextSelectedId = keepSelection
+      ? previousSelectedId
+      : answer.changes[0]?.id ?? null
+    const shouldLoadDiff =
+      Boolean(nextSelectedId) && (!keepSelection || !previousDiff)
+
+    historySelectedId = nextSelectedId
+    if (!keepSelection) historyDiff = null
+    historyLoading = false
+    if (activeTab === 'history') renderState()
+
+    if (shouldLoadDiff && nextSelectedId) {
+      await loadHistoryDiff(answer.workspace.id, nextSelectedId)
+    }
+  } catch (error) {
+    if (requestId !== historyListRequestId) return
+    historyError = errorText(error)
+  } finally {
+    if (requestId === historyListRequestId) {
+      historyLoading = false
+      if (activeTab === 'history') renderState()
+    }
+  }
+}
+
+async function loadMoreHistory() {
+  if (activeTab !== 'history' || historyLoading || historyLimit >= HISTORY_MAX) return
+  historyLimit = Math.min(HISTORY_MAX, historyLimit + HISTORY_PAGE_SIZE)
+  await refreshHistory({ preserveSelection: true })
+}
+
+function refreshActive() {
+  return activeTab === 'pending'
+    ? refreshPending()
+    : refreshHistory({ preserveSelection: true })
+}
+
+async function openFile(depotPath) {
+  if (!pendingSnapshot) return
+  pendingError = null
+  try {
+    await orca.plugin.request(
+      'p4.file.open',
+      { workspaceId: pendingSnapshot.workspace.id, depotPath },
+      { timeoutMs: 120000 }
+    )
+    const file = pendingDiff?.files.find((item) => item.depotPath === depotPath)
+    showToast(`已打开 ${file?.displayPath ?? depotPath}`)
+  } catch (error) {
+    pendingError = errorText(error)
+    renderState()
+  }
+}
+
+elements.refreshButton.addEventListener('click', () => void refreshActive())
+elements.getLatestButton.addEventListener('click', openGetLatestModal)
+elements.tabPending.addEventListener('click', () => switchTab('pending'))
+elements.tabHistory.addEventListener('click', () => switchTab('history'))
+elements.historyLoadMore.addEventListener('click', () => void loadMoreHistory())
+elements.workspaceSelect.addEventListener('change', () => {
+  const workspaceId = elements.workspaceSelect.value
+  if (!workspaceId || workspaceId === selectedWorkspaceId) return
+  selectedWorkspaceId = workspaceId
+  clearWorkspaceData()
+  void refreshActive()
+})
+elements.filter.addEventListener('input', () => {
+  if (activeTab === 'pending') pendingFilter = elements.filter.value
+  else historyFilter = elements.filter.value
+  renderChanges()
+})
+
+elements.contextSubmit.addEventListener('click', () => {
+  const target = contextTarget
+  hideContextMenu()
+  if (target?.kind === 'pending' && !elements.contextSubmit.disabled) {
+    openSubmitModal(target.change)
+  }
+})
+elements.contextOpenFile.addEventListener('click', () => {
+  const target = contextTarget
+  hideContextMenu()
+  if (target?.kind === 'diff' && target.file && !elements.contextOpenFile.disabled) {
+    void openFile(target.file.depotPath)
+  }
+})
+elements.contextCopy.addEventListener('click', (event) => {
+  const target = contextTarget
+  hideContextMenu()
+  if (target) void copyClId(target.change.id, event, target.row)
+})
+
+elements.submitForm.addEventListener('submit', (event) => {
+  event.preventDefault()
+  void submitCurrentChange()
+})
+elements.getLatestCancel.addEventListener('click', closeGetLatestModal)
+elements.getLatestSelectAll.addEventListener('change', () => {
+  hideGetLatestFinalConfirmation()
+  const checked = elements.getLatestSelectAll.checked
+  for (const input of elements.getLatestFileList.querySelectorAll('input[data-depot-path]')) {
+    input.checked = checked
+  }
+  updateGetLatestSelection()
+})
+elements.getLatestRevert.addEventListener('click', beginGetLatestRevert)
+elements.getLatestFinalCancel.addEventListener('click', hideGetLatestFinalConfirmation)
+elements.getLatestFinalSubmit.addEventListener('click', () => {
+  void revertSelectedAndSync(getLatestPendingRevertPaths)
+})
+elements.getLatestConfirm.addEventListener('click', () => void runGetLatest())
+elements.getLatestModal.addEventListener('click', (event) => {
+  if (event.target === elements.getLatestModal) closeGetLatestModal()
+})
+elements.submitCancel.addEventListener('click', closeSubmitModal)
+elements.submitModal.addEventListener('click', (event) => {
+  if (event.target === elements.submitModal) closeSubmitModal()
+})
+
+document.addEventListener('click', (event) => {
+  if (!elements.contextMenu.hidden && !elements.contextMenu.contains(event.target)) {
+    hideContextMenu()
+  }
+})
+document.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape') return
+  if (!elements.contextMenu.hidden) hideContextMenu()
+  if (!elements.submitModal.hidden) closeSubmitModal()
+  if (!elements.getLatestFinalConfirm.hidden) {
+    hideGetLatestFinalConfirmation()
+    return
+  }
+  if (!elements.getLatestModal.hidden) closeGetLatestModal()
+})
+document.addEventListener('scroll', hideContextMenu, true)
+window.addEventListener('blur', hideContextMenu)
+
+function handleWorkspaceChanged(workspaceId) {
+  if (!workspaceId || workspaceId === selectedWorkspaceId) return
+  void switchWorkspace(workspaceId)
+}
+
+orca.on('workspace.changed', ({ context }) => {
+  handleWorkspaceChanged(context?.workspaceId)
+})
+orca.plugin.on('p4.workspace.changed', ({ workspaceId }) => {
+  handleWorkspaceChanged(workspaceId)
+})
+
+async function bootstrap() {
+  await refreshWorkspaceOptions()
+  await refreshPending()
+}
+
+void bootstrap()

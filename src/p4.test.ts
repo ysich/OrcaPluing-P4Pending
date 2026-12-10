@@ -1,0 +1,236 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { PendingChange } from './types'
+import { assert, test } from 'orca/testing'
+import {
+  buildP4Environment,
+  buildUnifiedDiff,
+  chooseSuggestedChange,
+  isBinaryFileType,
+  replaceSubmitDescription,
+  summarizeSyncOutput,
+  normalizeChangeId,
+  parseDescribeDescription,
+  parseDescribeDiffSections,
+  parseHistorySummaries,
+  parseOpenedRecords,
+  parsePendingSummaries,
+  parseSubmittedChangeId,
+  parseUnifiedDiffSections,
+  type P4Runner
+} from './p4'
+
+test('parses pending changelists and their descriptions', () => {
+  const output = [
+    'Change 3820172 on 2026/12/10 by sichengye@sichengye_sichengye_xgamenew *pending*',
+    '',
+    '\tSeasonTask business validation for seasonId and duplicate activities',
+    '',
+    'Change 3747533 on 2026/10/30 by sichengye@sichengye_sichengye_xgamenew *pending*',
+    '',
+    '\t补充活动子面板重复打开与 InfinityGrid 刷新分级的性能结论'
+  ].join('\n')
+
+  const changes = parsePendingSummaries(output)
+  assert.equal(changes.length, 2)
+  assert.equal(changes[0].id, '3820172')
+  assert.equal(changes[0].user, 'sichengye')
+  assert.equal(changes[0].client, 'sichengye_sichengye_xgamenew')
+  assert.match(changes[0].description, /SeasonTask business validation/)
+  assert.match(changes[1].description, /InfinityGrid/)
+})
+
+test('parses opened files and normalizes the default changelist', () => {
+  const output = [
+    '//paproj/trunk/Assets/Scripts/App/MainCity/Activity/Activity.SeasonTask.cs|edit|change 3820172|text',
+    '//paproj/trunk/Assets/Scripts/MobaPlugin.meta|add|default change|text+mw'
+  ].join('\n')
+
+  const files = parseOpenedRecords(output)
+  assert.equal(files.length, 2)
+  assert.equal(normalizeChangeId(files[0].change), '3820172')
+  assert.equal(normalizeChangeId(files[1].change), 'default')
+  assert.equal(isBinaryFileType('binary'), true)
+  assert.equal(isBinaryFileType('text+mw'), false)
+})
+
+test('prefers a remembered or non-empty changelist', () => {
+  const changes = [
+    { id: 'default', files: [] },
+    { id: '3820172', files: [{ depotPath: '//depot/a' }] }
+  ]
+
+  assert.equal(chooseSuggestedChange(changes, 'default'), 'default')
+  assert.equal(chooseSuggestedChange(changes, null), '3820172')
+})
+
+test('builds a unified diff for regular text changes', async () => {
+  const change: PendingChange = {
+    id: '3820172',
+    description: 'SeasonTask validation',
+    user: 'sichengye',
+    client: 'client',
+    date: '2026/12/10',
+    isDefault: false,
+    files: [
+      {
+        depotPath: '//depot/Activity.SeasonTask.cs',
+        localPath: 'D:\\xgame_new\\Activity.SeasonTask.cs',
+        displayPath: 'Activity.SeasonTask.cs',
+        action: 'edit',
+        fileType: 'text',
+        isBinary: false
+      }
+    ]
+  }
+
+  const runner: P4Runner = async (args) => {
+    assert.equal(args[0], 'diff')
+    return {
+      code: 0,
+      stdout: '--- //depot/Activity.SeasonTask.cs\n+++ D:\\xgame_new\\Activity.SeasonTask.cs\n@@ -1 +1 @@\n-old\n+new\n',
+      stderr: ''
+    }
+  }
+
+  const result = await buildUnifiedDiff(runner, 'D:\\xgame_new', change)
+  assert.equal(result.fileCount, 1)
+  assert.equal(result.binaryFileCount, 0)
+  assert.match(result.text, /\+new/)
+})
+
+test('parses submitted changelist numbers', () => {
+  assert.equal(parseSubmittedChangeId('Change 3820321 submitted.'), '3820321')
+  assert.equal(
+    parseSubmittedChangeId('Change 3820321 renamed change 3820322 and submitted.'),
+    '3820322'
+  )
+  assert.equal(parseSubmittedChangeId('nothing submitted'), null)
+})
+test('parses submitted history summaries and descriptions', () => {
+  const summaries = parseHistorySummaries(
+    [
+      'Change 3820351 on 2026/12/10 by user@client',
+      '',
+      '\tSubmitted history item',
+      '',
+      'Change 3820349 on 2026/12/10 by user@client',
+      '',
+      '\tAnother submitted item'
+    ].join('\n')
+  )
+  assert.equal(summaries.length, 2)
+  assert.equal(summaries[0].id, '3820351')
+  assert.equal(summaries[0].description, 'Submitted history item')
+
+  const described = parseDescribeDescription(
+    [
+      'Change 3820351 by user@client on 2026/12/10 15:07:17',
+      '',
+      '\tSubmitted history item',
+      '',
+      'Affected files ...',
+      '',
+      '... //depot/file.cs#2 edit'
+    ].join('\n')
+  )
+  assert.equal(described, 'Submitted history item')
+})
+test('splits unified and describe output into per-file diff sections', () => {
+  const unified = parseUnifiedDiffSections(
+    [
+      '--- //depot/a.cs',
+      '+++ D:\\xgame_new\\a.cs',
+      '@@ -1 +1 @@',
+      '-old',
+      '+new',
+      '--- //depot/b.cs',
+      '+++ D:\\xgame_new\\b.cs',
+      '@@ -2 +2 @@',
+      '-left',
+      '+right'
+    ].join('\n')
+  )
+  assert.equal(unified.length, 2)
+  assert.equal(unified[0].headerPath, '//depot/a.cs')
+  assert.match(unified[0].text, /\+new/)
+
+  const described = parseDescribeDiffSections(
+    [
+      'Change 123 by user@client',
+      '',
+      '\tdescription',
+      '',
+      'Differences ...',
+      '',
+      '==== //depot/a.cs#2 (text) ====',
+      '@@ -1 +1 @@',
+      '-old',
+      '+new',
+      '==== //depot/logo.png#3 (binary) ====',
+      '(... files differ ...)'
+    ].join('\n')
+  )
+  assert.equal(described.length, 2)
+  assert.equal(described[0].depotPath, '//depot/a.cs')
+  assert.equal(described[1].fileType, 'binary')
+})
+test('builds a clean P4 environment and rewrites only the submit description', () => {
+  const env = buildP4Environment('D:\\xgame_new', {
+    P4CHARSET: 'utf8',
+    P4DIFF: 'external-diff',
+    P4DIFFUNICODE: 'external-diff'
+  })
+  assert.equal(env.PWD, 'D:\\xgame_new')
+  assert.equal(env.P4DIFF, undefined)
+  assert.equal(env.P4DIFFUNICODE, undefined)
+
+  const spec = [
+    'Change:\t3820480',
+    '',
+    'Description:',
+    '\told description',
+    '',
+    'Files:',
+    '\t//depot/a.cs\t# edit',
+    '\t//depot/b.cs\t# add'
+  ].join('\n')
+  const rewritten = replaceSubmitDescription(spec, 'new line 1\nnew line 2')
+  assert.match(rewritten, /\tnew line 1\n\tnew line 2/)
+  assert.equal(rewritten.includes('old description'), false)
+  assert.match(rewritten, /\t\/\/depot\/a\.cs\t# edit/)
+  assert.match(rewritten, /\t\/\/depot\/b\.cs\t# add/)
+})
+test('detects a workspace p4config and preserves an explicit override', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'orca-p4-config-'))
+  try {
+    await writeFile(join(root, 'p4config.txt'), 'P4CLIENT=test-client\n', 'utf8')
+    const nested = join(root, 'Assets')
+
+    assert.equal(buildP4Environment(nested, {}).P4CONFIG, 'p4config.txt')
+    assert.equal(
+      buildP4Environment(nested, { P4CONFIG: 'custom.cfg' }).P4CONFIG,
+      'custom.cfg'
+    )
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('summarizes safe sync output', () => {
+  const summary = summarizeSyncOutput(
+    [
+      '//depot/a.cs#2 - updating D:\\a.cs',
+      '//depot/b.cs#1 - added as D:\\b.cs',
+      "//depot/c.cs#4 - can't update modified file D:\\c.cs",
+      'Some non-file status'
+    ].join('\n')
+  )
+  assert.equal(summary.affectedCount, 2)
+  assert.equal(summary.blockedCount, 1)
+  assert.equal(summary.lines.length, 3)
+  assert.equal(summary.items[2].depotPath, '//depot/c.cs')
+  assert.equal(summary.items[2].localPath, 'D:\\c.cs')
+  assert.equal(summary.items[2].blocked, true)
+})

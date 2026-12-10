@@ -1,0 +1,133 @@
+export type PendingFile = {
+  depotPath: string
+  localPath: string
+  displayPath: string
+  action: string
+  fileType: string
+  isBinary: boolean
+}
+
+export type PendingChange = {
+  id: string
+  description: string
+  user: string
+  client: string
+  date: string
+  files: PendingFile[]
+  isDefault: boolean
+}
+
+export type PendingWorkspace = {
+  id: string
+  name: string
+  path: string
+  branch: string | null
+}
+
+export type WorkspaceListResult = {
+  currentWorkspaceId: string | null
+  workspaces: PendingWorkspace[]
+}
+
+export type PendingSnapshot = {
+  workspace: PendingWorkspace
+  client: string
+  user: string
+  changes: PendingChange[]
+  suggestedChangeId: string | null
+  fetchedAt: number
+  truncated: boolean
+}
+
+export type DiffSection = {
+  key: string
+  depotPath: string
+  displayPath: string
+  action: string
+  fileType: string
+  text: string
+  binary: boolean
+  truncated: boolean
+}
+
+export type PendingDiff = {
+  changeId: string
+  description: string
+  text: string
+  truncated: boolean
+  fileCount: number
+  binaryFileCount: number
+  files: PendingFile[]
+  sections: DiffSection[]
+}
+
+export type PendingSubmitResult = {
+  changeId: string
+  submittedChangeId: string
+  output: string
+}
+
+export type GetLatestItem = {
+  depotPath: string
+  localPath: string
+  action: string
+  reason: string
+  blocked: boolean
+  line: string
+}
+
+export type GetLatestResult = {
+  workspaceId: string
+  dryRun: boolean
+  affectedCount: number
+  blockedCount: number
+  items: GetLatestItem[]
+  lines: string[]
+  truncated: boolean
+  output: string
+}
+
+export type RevertAndSyncResult = {
+  workspaceId: string
+  revertedCount: number
+  syncedCount: number
+  output: string
+}
+
+export type HistoryChange = {
+  id: string
+  description: string
+  user: string
+  client: string
+  date: string
+}
+
+export type HistorySnapshot = {
+  workspace: PendingWorkspace
+  client: string
+  user: string
+  changes: HistoryChange[]
+  limit: number
+  fetchedAt: number
+  truncated: boolean
+}
+
+export type HistoryDiff = Omit<PendingDiff, 'files'> & {
+  files: PendingFile[]
+}
+
+export type P4Service = {
+  listWorkspaces(): Promise<WorkspaceListResult>
+  listPending(input?: { workspaceId?: string }): Promise<PendingSnapshot>
+  getDiff(input: { workspaceId: string; changeId: string }): Promise<PendingDiff>
+  listHistory(input?: { workspaceId?: string; limit?: number }): Promise<HistorySnapshot>
+  getHistoryDiff(input: { workspaceId: string; changeId: string }): Promise<HistoryDiff>
+  openFile(input: { workspaceId: string; depotPath: string }): Promise<{ opened: true }>
+  submitChange(input: {
+    workspaceId: string
+    changeId: string
+    description: string
+  }): Promise<PendingSubmitResult>
+  getLatest(input: { workspaceId: string; dryRun: boolean }): Promise<GetLatestResult>
+  revertAndSync(input: { workspaceId: string; depotPaths: string[] }): Promise<RevertAndSyncResult>
+}

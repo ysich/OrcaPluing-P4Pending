@@ -1,0 +1,100 @@
+# P4 Pending Viewer
+
+![P4 Pending Viewer](assets/cover.jpg)
+
+Orca sidebar plugin for browsing Perforce pending changelists in the current workspace and previewing their unified diffs.
+
+## What it does
+
+- Runs `p4 changes` and `p4 opened` against the path of the focused Orca workspace.
+- If the focused workspace is outside the P4 client root (for example an Orca bot folder), it automatically falls back to the local Orca workspace at the `p4 info` client root.
+- Shows a local Orca workspace picker and sends the selected `workspaceId` explicitly, so the panel can bind to `xgame_release` even when the sidebar frame keeps an older active context.
+- Detects `p4config.txt` or `.p4config` in the workspace tree and sets `P4CONFIG` when the process environment does not already define it.
+- Groups opened files by changelist, including the synthetic `default` changelist.
+- Provides Pending and History tabs; History initially loads 100 submitted CLs for the current P4 client/user and supports loading 100 more at a time, up to 500.
+- Auto-selects the changelist last viewed for this Orca workspace. On first use it prefers a non-empty default changelist, then the newest pending changelist.
+- Loads diffs grouped into collapsible per-file sections; all files start collapsed, and each section shows only P4 hunks and context lines.
+- Uses a compact CL title and a larger pending description for faster scanning.
+- Get Latest previews `p4 sync -s -n`, then runs `p4 sync -s` only after confirmation; local modifications are never force-overwritten.
+- Get Latest lists blocked local modifications with checkboxes, all selected by default. The separate restore action runs `p4 revert` for selected opened files and `p4 sync -f` for all selected files; it is confirmed again and is irreversible.
+- Right-click any pending row to open an actions menu: `Submit?` or `Copy changelist number`.
+- Submit opens an editable, prefilled description and requires explicit confirmation before committing the whole changelist.
+- Right-click a pending diff section and choose `Open file` to open that file in Orca.
+- Handles text edits, added files, deleted files and binary-file summaries.
+
+## Install
+
+### From a shared folder
+
+Share or sync the `Tools/OrcaP4Pending` folder without the generated `.orca/` directory, then run from the Orca CLI:
+
+```powershell
+orca plugin install D:\xgame_new\Tools\OrcaP4Pending --json
+```
+
+The first install returns `approval_required` and a fingerprint because this is a `trusted-worker` plugin. Re-run the same command with `--approve <fingerprint>` after reviewing the requested access.
+
+### From Git
+
+Push the plugin folder to a Git repository and install the repository URL:
+
+```powershell
+orca plugin install https://github.com/<owner>/<repo>.git --json
+```
+
+When installed from Git, Orca installs the newest `vX.Y.Z` tag if present, otherwise the default branch. Private repositories require the Orca host's Git credentials to be configured.
+
+After installation, open the panel with:
+
+```powershell
+orca plugin open local.p4-pending --panel p4-pending --json
+```
+
+The installed plugin still requires `p4` on the Orca host (or an absolute executable path configured in the plugin settings), a local Orca workspace, and access to the P4 server.
+
+## Develop
+
+From this directory:
+
+```powershell
+orca plugin validate . --json
+orca plugin test . --json
+orca plugin check . --json
+node --check panel/main.js
+orca plugin dev watch . --json
+```
+
+The first live load is a `trusted-worker` plugin and requires approval. The approval grants the plugin:
+
+- `workspace:read`
+- `workspace:write`
+- `storage:own`
+- `settings:own`
+- The normal `trusted-worker` access to run `p4` with the current Windows user.
+
+Load the folder interactively once to approve it:
+
+```powershell
+orca plugin dev watch .
+```
+
+Then open the panel:
+
+```powershell
+orca plugin open local.p4-pending --panel p4-pending
+```
+
+## Settings
+
+`Settings > Plugins > P4 Pending Viewer > P4 executable` defaults to `p4`. Set an absolute path or wrapper command if `p4` is not on Orca's `PATH`.
+
+## Limits
+
+- Local workspaces only. SSH and remote runtime workspaces are refused.
+- At most 100 pending changelists and 2,000 opened files are listed.
+- History pages 100 submitted changelists at a time and is capped at 500 per view.
+- Diff preview is capped at 80,000 characters; right-click a pending diff section to open the full file in Orca.
+- P4 commands are executed without a shell, using explicit argument arrays.
+- Submit uses a temporary `P4EDITOR` that replaces only the Description block in P4's own submit spec, preserving the Files section. The description is passed through a base64 environment variable, avoiding command-line charset conversion.
+- The default changelist cannot be submitted by this flow because it has no numbered submit spec. Create a numbered changelist first.
+- Restore selected files only after explicit confirmation; it discards local changes, including files opened in another pending changelist.

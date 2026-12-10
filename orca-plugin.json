@@ -1,0 +1,64 @@
+{
+  "manifestVersion": 2,
+  "id": "p4-pending",
+  "name": "P4 Pending Viewer",
+  "version": "0.1.0",
+  "description": "在 Orca 侧栏查看 P4 Pending、按文件 Diff、History 与 Get Latest，并支持切换 workspace。",
+  "icon": "assets/icon.png",
+  "cover": {
+    "path": "assets/cover.jpg",
+    "alt": "P4 Pending Viewer 封面，展示 Pending、Diff、History 与 Get Latest 功能。"
+  },
+  "screenshots": [
+    {
+      "path": "assets/pending-viewer.png",
+      "alt": "P4 Pending Viewer 面板显示 workspace 选择器、Pending changelist 和按文件折叠的 Diff。",
+      "caption": "Pending、workspace 切换与按文件 Diff"
+    }
+  ],
+  "engines": {
+    "orca": ">=1.4.248"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "capabilities": [
+    {
+      "kind": "workspace:read"
+    },
+    {
+      "kind": "workspace:write"
+    },
+    {
+      "kind": "storage:own"
+    },
+    {
+      "kind": "settings:own"
+    }
+  ],
+  "contributes": {
+    "panels": [
+      {
+        "id": "p4-pending",
+        "title": "P4 Pending Viewer",
+        "icon": "file-text",
+        "entry": "panel/index.html"
+      }
+    ],
+    "events": [
+      {
+        "on": "workspace.changed"
+      }
+    ],
+    "settings": [
+      {
+        "key": "p4Executable",
+        "title": "P4 可执行文件",
+        "description": "运行 Perforce 的命令或绝对路径。",
+        "type": "string",
+        "default": "p4",
+        "placeholder": "p4"
+      }
+    ]
+  }
+}

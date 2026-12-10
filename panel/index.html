@@ -1,0 +1,141 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="stylesheet" href="./styles.css" />
+    <title>P4 Pending Viewer</title>
+  </head>
+  <body>
+    <main class="app">
+      <header class="header">
+        <div class="header-copy">
+          <h1>P4 Pending Viewer</h1>
+          <select id="workspace-select" class="workspace-select" aria-label="选择 Orca workspace" title="选择要绑定的 Orca workspace" hidden></select>
+          <div id="workspace-meta" class="workspace-meta">当前 Orca workspace</div>
+        </div>
+        <div class="header-actions">
+          <button id="get-latest-button" class="refresh-button" type="button" title="Get Latest">Get Latest</button>
+        <button id="refresh-button" class="refresh-button" type="button" title="刷新 Pending">
+          <span aria-hidden="true">↻</span>
+          <span>刷新</span>
+        </button>
+        </div>
+      </header>
+
+      <nav class="tabs" role="tablist" aria-label="P4 views">
+        <button id="tab-pending" class="tab-button active" type="button" role="tab" aria-selected="true">
+          Pending
+        </button>
+        <button id="tab-history" class="tab-button" type="button" role="tab" aria-selected="false">
+          History
+        </button>
+      </nav>
+
+      <div id="error" class="callout danger" role="alert" hidden></div>
+      <div id="summary" class="summary" aria-label="Pending 摘要"></div>
+      <input id="filter" class="filter" type="search" placeholder="按 CL、描述或文件过滤" aria-label="过滤 pending changelist" />
+      <button id="history-load-more" class="load-more-button" type="button" hidden>查看更多 submitted CL</button>
+
+      <div id="changes" class="change-list" role="list" aria-label="Pending changelists"></div>
+
+      <div id="empty" class="empty" hidden>
+        <div id="empty-title" class="empty-title"></div>
+        <div id="empty-description" class="empty-description"></div>
+      </div>
+
+      <div id="diff-divider" class="diff-divider" hidden>
+        <span id="diff-divider-label" class="diff-divider-label">DIFF</span>
+      </div>
+
+      <section id="detail" class="detail" hidden>
+        <div id="diff-badges" class="diff-badges"></div>
+        <div id="diff" class="diff-sections" aria-label="Pending diff"></div>
+
+        <div id="detail-hint" class="hint">点击 diff 文件标题展开/收起；右键 pending diff 可打开文件。</div>
+      </section>
+
+      <div id="loading" class="loading" hidden>
+        <span class="spinner" aria-hidden="true"></span>
+        <span>正在读取 P4 pending…</span>
+      </div>
+    </main>
+
+    <div id="context-menu" class="context-menu" role="menu" hidden>
+      <div id="context-change-label" class="context-menu-label"></div>
+      <button id="context-submit" class="context-menu-item" type="button" role="menuitem">
+        <span>Submit…</span>
+        <span class="context-menu-hint">编辑提交描述</span>
+      </button>
+      <button id="context-open-file" class="context-menu-item" type="button" role="menuitem" hidden>打开文件</button>
+      <button id="context-copy" class="context-menu-item" type="button" role="menuitem">
+        <span>复制 changelist number</span>
+      </button>
+    </div>
+
+    <div id="get-latest-modal" class="modal-backdrop" hidden>
+      <div class="modal get-latest-dialog" role="dialog" aria-modal="true" aria-labelledby="get-latest-title">
+        <div id="get-latest-title" class="modal-title">Get Latest</div>
+        <div class="modal-meta">
+          <span id="get-latest-workspace" class="badge accent"></span>
+          <span id="get-latest-summary" class="badge"></span>
+        </div>
+        <div class="modal-warning">
+          使用 safe sync（p4 sync -s）。不会强制覆盖本地修改；已打开或需要 resolve 的文件可能无法更新。
+        </div>
+        <div id="get-latest-blocked" class="restore-panel" hidden>
+          <div class="restore-toolbar">
+            <label class="restore-select-all">
+              <input id="get-latest-select-all" type="checkbox" checked />
+              <span>全选</span>
+            </label>
+            <span id="get-latest-selection-count" class="restore-count"></span>
+          </div>
+          <div id="get-latest-file-list" class="restore-file-list" aria-label="被阻止更新的文件"></div>
+          <div class="restore-warning">
+            选中文件会执行 <code>p4 revert</code> + <code>p4 sync -f</code>，放弃本地修改并覆盖为远端版本。此操作不可撤销。
+          </div>
+          <div id="get-latest-final-confirm" class="restore-final-confirm" hidden>
+            <div id="get-latest-final-confirm-text" class="restore-final-confirm-text"></div>
+            <div class="restore-final-actions">
+              <button id="get-latest-final-cancel" class="modal-button" type="button">返回选择</button>
+              <button id="get-latest-final-submit" class="modal-button danger" type="button">确认放弃并更新</button>
+            </div>
+          </div>
+        </div>
+        <details class="sync-details">
+          <summary>查看 p4 预览输出</summary>
+          <pre id="get-latest-output" class="sync-output"></pre>
+        </details>
+        <div id="get-latest-error" class="callout danger" role="alert" hidden></div>
+        <div class="modal-actions">
+          <button id="get-latest-cancel" class="modal-button" type="button">取消</button>
+          <button id="get-latest-revert" class="modal-button danger" type="button" disabled>恢复选中并强制更新</button>
+          <button id="get-latest-confirm" class="modal-button" type="button" disabled>确认 Get Latest</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="submit-modal" class="modal-backdrop" hidden>
+      <form id="submit-form" class="modal" role="dialog" aria-modal="true" aria-labelledby="submit-title">
+        <div id="submit-title" class="modal-title">Submit changelist</div>
+        <div class="modal-meta">
+          <span id="submit-cl" class="badge accent"></span>
+          <span id="submit-file-count" class="badge"></span>
+        </div>
+        <div class="modal-warning">提交后不可撤销，会提交该 CL 内的全部文件。</div>
+        <label class="modal-label" for="submit-description">提交描述</label>
+        <textarea id="submit-description" class="modal-textarea" rows="6" maxlength="4000"></textarea>
+        <div id="submit-error" class="callout danger" role="alert" hidden></div>
+        <div class="modal-actions">
+          <button id="submit-cancel" class="modal-button" type="button">取消</button>
+          <button id="submit-confirm" class="modal-button danger" type="submit">确认 Submit</button>
+        </div>
+      </form>
+    </div>
+
+    <div id="copy-tip" class="copy-tip" role="status" aria-live="polite"></div>
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+    <script src="./main.js"></script>
+  </body>
+</html>

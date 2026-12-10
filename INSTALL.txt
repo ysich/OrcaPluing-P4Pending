@@ -1,0 +1,19 @@
+﻿P4 Pending Viewer 源码目录
+
+安装：
+orca plugin install D:\OrcaP4Pending --json
+首次返回 approval_required 时：
+orca plugin install D:\OrcaP4Pending --approve <fingerprint> --json
+orca plugin open local.p4-pending --panel p4-pending --json
+
+开发：
+Set-Location D:\OrcaP4Pending
+orca plugin types .
+orca plugin validate . --json
+orca plugin test . --json
+orca plugin dev watch .
+
+依赖：
+- Orca >= 1.4.248
+- p4 可执行文件在 PATH 中，或在插件设置中填写绝对路径
+- 本地 Orca workspace、P4 权限和 p4config.txt
