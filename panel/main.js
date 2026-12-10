@@ -829,26 +829,86 @@ function renderChanges() {
   }
 }
 
-function appendDiffLines(container, text) {
+function createDiffLine(line, kind) {
+  const row = document.createElement('span')
+  row.className = `diff-line${kind ? ` ${kind}` : ''}`
+  row.textContent = line || ' '
+  return row
+}
+
+function appendDiffLineBlock(container, lines, action) {
+  const normalizedAction = String(action || '').toLowerCase()
+  const isWholeFileAdd = normalizedAction === 'add' || normalizedAction === 'move/add'
+  const isWholeFileDelete = normalizedAction === 'delete' || normalizedAction === 'move/delete'
+  const hasRemovedLine = lines.some((line) => line.startsWith('-'))
+  const hasAddedLine = lines.some((line) => line.startsWith('+'))
+
+  if (!hasRemovedLine || !hasAddedLine || isWholeFileAdd || isWholeFileDelete) {
+    for (const line of lines) {
+      const kind = line.startsWith('+')
+        ? 'diff-add'
+        : line.startsWith('-')
+          ? 'diff-delete'
+          : ''
+      container.append(createDiffLine(line, kind))
+    }
+    return
+  }
+
+  const group = document.createElement('span')
+  group.className = 'diff-change-group'
+  const label = document.createElement('span')
+  label.className = 'diff-change-label'
+  label.textContent = 'change'
+  group.append(label)
+
+  for (const line of lines) {
+    const kind = line.startsWith('+')
+      ? 'diff-change diff-change-new'
+      : 'diff-change diff-change-old'
+    group.append(createDiffLine(line, kind))
+  }
+
+  container.append(group)
+}
+
+function appendDiffLines(container, text, action = '') {
   const lines = String(text || '').replace(/\r\n/g, '\n').split('\n')
   const fragment = document.createDocumentFragment()
+  let pendingBlock = []
+  let inHunk = false
+
+  const flushBlock = () => {
+    if (pendingBlock.length === 0) return
+    appendDiffLineBlock(fragment, pendingBlock, action)
+    pendingBlock = []
+  }
+
   for (const line of lines) {
-    if (line.startsWith('--- ') || line.startsWith('+++ ') || line.startsWith('==== ')) {
+    if (
+      !inHunk &&
+      (line.startsWith('--- ') || line.startsWith('+++ ') || line.startsWith('==== '))
+    ) {
       continue
     }
-    const row = document.createElement('span')
-    let kind = ''
+
     if (line.startsWith('@@')) {
-      kind = ' diff-hunk'
-    } else if (line.startsWith('+')) {
-      kind = ' diff-add'
-    } else if (line.startsWith('-')) {
-      kind = ' diff-delete'
+      flushBlock()
+      inHunk = true
+      fragment.append(createDiffLine(line, 'diff-hunk'))
+      continue
     }
-    row.className = `diff-line${kind}`
-    row.textContent = line || ' '
-    fragment.append(row)
+
+    if (line.startsWith('+') || line.startsWith('-')) {
+      pendingBlock.push(line)
+      continue
+    }
+
+    flushBlock()
+    fragment.append(createDiffLine(line, ''))
   }
+
+  flushBlock()
   container.append(fragment)
 }
 
@@ -907,7 +967,7 @@ function appendDiff(diff) {
 
     const content = document.createElement('pre')
     content.className = 'diff-content'
-    appendDiffLines(content, section.text || 'No textual diff is available.')
+    appendDiffLines(content, section.text || 'No textual diff is available.', section.action)
     details.addEventListener('contextmenu', (event) => {
       event.preventDefault()
       event.stopPropagation()
