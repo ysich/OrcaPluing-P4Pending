@@ -105,7 +105,8 @@ let historyDiffRequestId = 0
 let toastTimer = null
 let copyTipTimer = null
 let contextTarget = null
-let selectedDiffLine = null
+let selectedDiffLines = []
+let diffSelectionAnchor = null
 let submitTarget = null
 let submitBusy = false
 let mergeTarget = null
@@ -280,18 +281,68 @@ function showDiffContextMenu(section, event) {
   positionContextMenu(event)
 }
 
-function showDiffLineContextMenu(section, file, row, event) {
-  const lineNumber = row.dataset.diffLineNumber || ''
-  const lineContent = row.dataset.diffLineContent || ''
-  contextTarget = { kind: 'diff-line', section, file, row, lineNumber, lineContent }
-  elements.contextChangeLabel.textContent =
-    (section.displayPath || section.depotPath || 'Diff file') +
-    (lineNumber ? ' · L' + lineNumber : '')
+function diffFileLabel(section) {
+  const path = section.displayPath || section.depotPath || 'Diff file'
+  return path.split(/[\\/]/).pop() || path
+}
+
+function compressDiffLineNumbers(numbers) {
+  const values = [...new Set(numbers)].filter((value) => Number.isFinite(value)).sort((a, b) => a - b)
+  if (values.length === 0) return ''
+  const ranges = []
+  let start = values[0]
+  let end = values[0]
+  for (let index = 1; index < values.length; index += 1) {
+    const value = values[index]
+    if (value === end + 1) {
+      end = value
+      continue
+    }
+    ranges.push(start === end ? String(start) : start + '-' + end)
+    start = value
+    end = value
+  }
+  ranges.push(start === end ? String(start) : start + '-' + end)
+  return ranges.join(',')
+}
+
+function diffLineNumbers(rows) {
+  return compressDiffLineNumbers(
+    rows
+      .map((row) => row.dataset.diffLineNumber)
+      .filter(Boolean)
+      .map((value) => Number(value))
+      .filter((value) => Number.isFinite(value))
+  )
+}
+
+function formatDiffLineReference(section, rows) {
+  const numbers = diffLineNumbers(rows)
+  return diffFileLabel(section) + (numbers ? ':' + numbers : '')
+}
+
+function clearDiffLineSelection() {
+  for (const row of selectedDiffLines) row.classList.remove('diff-line-selected')
+  selectedDiffLines = []
+  diffSelectionAnchor = null
+}
+
+function showDiffLineContextMenu(section, file, rows, row, event) {
+  const reference = formatDiffLineReference(section, rows)
+  contextTarget = {
+    kind: 'diff-line',
+    section,
+    file,
+    row,
+    rows,
+    lineNumber: reference
+  }
+  elements.contextChangeLabel.textContent = reference
   elements.contextSubmit.hidden = true
   elements.contextCopy.hidden = true
   elements.contextMerge.hidden = true
   elements.contextCopyLine.hidden = false
-  elements.contextCopyLineNumber.hidden = !lineNumber
+  elements.contextCopyLineNumber.hidden = !diffLineNumbers(rows)
   elements.contextOpenFile.hidden = false
   const canOpen =
     activeTab === 'pending' &&
@@ -308,14 +359,18 @@ function showDiffLineContextMenu(section, file, row, event) {
 }
 
 async function copyDiffLineValue(target, mode, event) {
-  const value = mode === 'number' ? target.lineNumber : target.lineContent
-  if (mode === 'number' && !value) return
+  const value = mode === 'number'
+    ? target.lineNumber
+    : target.rows.map((row) => row.dataset.diffLineContent || '').join('\n')
+  if (!value) return
   try {
     await writeClipboard(value)
-    target.row.classList.add('copied')
-    window.setTimeout(() => target.row.classList.remove('copied'), 1500)
+    for (const row of target.rows) row.classList.add('copied')
+    window.setTimeout(() => {
+      for (const row of target.rows) row.classList.remove('copied')
+    }, 1500)
     showCopyTip(
-      mode === 'number' ? '✓ 已复制行号 ' + value : '✓ 已复制行内容',
+      mode === 'number' ? '✓ 已复制 ' + value : '✓ 已复制行内容',
       event.clientX,
       event.clientY
     )
@@ -1414,7 +1469,7 @@ async function loadPendingFileDiff(section, content, meta) {
 
 function appendDiff(diff) {
   elements.diff.replaceChildren()
-  selectedDiffLine = null
+  clearDiffLineSelection()
   if (!diff) {
     const empty = document.createElement('span')
     empty.className = 'diff-line diff-meta'
@@ -1470,22 +1525,52 @@ function appendDiff(diff) {
     content.className = 'diff-content'
     renderDiffSectionContent(content, section, state)
     const file = activeDiff()?.files.find((item) => item.depotPath === section.depotPath) ?? null
-    const selectLine = (row) => {
-      selectedDiffLine?.classList.remove('diff-line-selected')
-      selectedDiffLine = row ?? null
-      selectedDiffLine?.classList.add('diff-line-selected')
+    const allRows = () => Array.from(content.querySelectorAll('.diff-line-with-numbers'))
+    const setSelection = (rows) => {
+      for (const selected of selectedDiffLines) selected.classList.remove('diff-line-selected')
+      selectedDiffLines = [...new Set(rows)]
+      for (const selected of selectedDiffLines) selected.classList.add('diff-line-selected')
+    }
+    const selectSingle = (row) => {
+      setSelection([row])
+      diffSelectionAnchor = row
+    }
+    const selectRange = (row) => {
+      const rows = allRows()
+      const anchorIndex = rows.indexOf(diffSelectionAnchor)
+      const rowIndex = rows.indexOf(row)
+      if (anchorIndex < 0 || rowIndex < 0) {
+        selectSingle(row)
+        return
+      }
+      const start = Math.min(anchorIndex, rowIndex)
+      const end = Math.max(anchorIndex, rowIndex)
+      setSelection(rows.slice(start, end + 1))
+    }
+    const toggleLine = (row) => {
+      setSelection(
+        selectedDiffLines.includes(row)
+          ? selectedDiffLines.filter((selected) => selected !== row)
+          : [...selectedDiffLines, row]
+      )
+      diffSelectionAnchor = row
     }
     content.addEventListener('click', (event) => {
       const row = event.target.closest?.('.diff-line-with-numbers')
-      if (row) selectLine(row)
+      if (!row) return
+      event.preventDefault()
+      if (event.shiftKey) selectRange(row)
+      else if (event.ctrlKey || event.metaKey) toggleLine(row)
+      else selectSingle(row)
     })
     content.addEventListener('contextmenu', (event) => {
       const row = event.target.closest?.('.diff-line-with-numbers')
       if (!row) return
       event.preventDefault()
       event.stopPropagation()
-      selectLine(row)
-      showDiffLineContextMenu(section, file, row, event)
+      if (!selectedDiffLines.includes(row)) selectSingle(row)
+      const rows = allRows().filter((item) => selectedDiffLines.includes(item))
+      showDiffLineContextMenu(section, file, rows, row, event)
     })
 
     if (activeTab === 'pending' && section.truncated && section.depotPath) {
@@ -1519,7 +1604,7 @@ function renderDetail() {
     ? `DIFF · ${changeLabel(selected)}`
     : 'DIFF · HISTORY'
   elements.detailHint.textContent = activeTab === 'pending'
-    ? '点击 diff 文件标题展开/收起；右键 pending diff 可打开文件。'
+    ? '点击行选中；Shift+点击选范围，Ctrl/Cmd+点击多选；右键可复制内容或行号。'
     : 'History 只读；右键历史行可复制 CL 号或 Merge 到其他分支。'
 
   appendDiff(diff)
