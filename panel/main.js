@@ -714,6 +714,8 @@ function filteredChanges() {
   return changes.filter((change) => {
     if (change.id.toLowerCase().includes(query)) return true
     if (change.description.toLowerCase().includes(query)) return true
+    if (String(change.user || '').toLowerCase().includes(query)) return true
+    if (String(change.client || '').toLowerCase().includes(query)) return true
     if (activeTab === 'pending') {
       return change.files.some(
         (file) =>
@@ -801,7 +803,10 @@ function renderChanges() {
     const meta = document.createElement('div')
     meta.className = 'change-meta'
     const date = document.createElement('span')
-    date.textContent = change.date || (kind === 'pending' ? 'Pending' : 'Submitted')
+    const dateText = change.date || (kind === 'pending' ? 'Pending' : 'Submitted')
+    date.textContent = kind === 'history' && change.user
+      ? `${change.user} \u00b7 ${dateText}`
+      : dateText
     const hint = document.createElement('span')
     hint.className = 'copy-hint'
     hint.textContent = '右键菜单'
@@ -833,7 +838,7 @@ function renderChanges() {
       elements.emptyDescription.textContent = '清空过滤条件，或尝试其他 CL 或描述。'
     } else if (kind === 'history') {
       elements.emptyTitle.textContent = '没有提交历史'
-      elements.emptyDescription.textContent = '当前 P4 client/user 暂无 submitted changelist。'
+      elements.emptyDescription.textContent = '\u5f53\u524d workspace \u6682\u65e0 submitted changelist\u3002'
     } else {
       elements.emptyTitle.textContent = '没有 pending changelist'
       elements.emptyDescription.textContent = '修改工作区文件后点击刷新。'

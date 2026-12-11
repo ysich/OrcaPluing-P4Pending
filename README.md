@@ -11,7 +11,7 @@ Orca sidebar plugin for browsing Perforce pending changelists in the current wor
 - Shows a local Orca workspace picker and sends the selected `workspaceId` explicitly, so the panel can bind to `xgame_release` even when the sidebar frame keeps an older active context.
 - Detects `p4config.txt` or `.p4config` in the workspace tree and sets `P4CONFIG` when the process environment does not already define it.
 - Groups opened files by changelist, including the synthetic `default` changelist.
-- Provides Pending and History tabs; History initially loads 100 submitted CLs for the current P4 client/user and supports loading 100 more at a time, up to 500.
+- Provides Pending and History tabs; History initially loads 100 submitted CLs from all users affecting the current client view and supports loading 100 more at a time, up to 500.
 - Auto-selects the changelist last viewed for this Orca workspace. On first use it prefers a non-empty default changelist, then the newest pending changelist.
 - Loads diffs grouped into collapsible per-file sections; all files start collapsed, and each section shows only P4 hunks and context lines.
 - Uses a compact CL title and a larger pending description for faster scanning.

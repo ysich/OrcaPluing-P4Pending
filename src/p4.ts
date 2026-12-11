@@ -95,6 +95,10 @@ export function parseP4Records(output: string): string[][] {
     })
 }
 
+export function buildHistoryChangesArgs(limit: number): string[] {
+  return ['changes', '-s', 'submitted', '-l', '-m', String(limit + 1), '...']
+}
+
 export function parseHistorySummaries(output: string): HistoryChange[] {
   const lines = normalizeNewlines(output).split('\n')
   const changes: HistoryChange[] = []
@@ -1104,18 +1108,7 @@ export class OrcaP4Service implements P4Service {
     const info = parseP4Info(infoResult.stdout)
 
     const changesResult = await runner(
-      [
-        'changes',
-        '-s',
-        'submitted',
-        '-c',
-        info.client,
-        '-u',
-        info.user,
-        '-l',
-        '-m',
-        String(limit + 1)
-      ],
+      buildHistoryChangesArgs(limit),
       { cwd: workspace.path }
     )
     if (changesResult.code !== 0) throw commandFailure(['changes', '-s', 'submitted'], changesResult)

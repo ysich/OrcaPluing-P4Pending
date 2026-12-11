@@ -5,6 +5,7 @@ import type { PendingChange } from './types'
 import { assert, test } from 'orca/testing'
 import {
   buildP4Environment,
+  buildHistoryChangesArgs,
   buildUnifiedDiff,
   buildFileDiff,
   chooseSuggestedChange,
@@ -136,6 +137,18 @@ test('parses submitted changelist numbers', () => {
   )
   assert.equal(parseSubmittedChangeId('nothing submitted'), null)
 })
+test('lists history from all users in the current client view', () => {
+  assert.deepEqual(buildHistoryChangesArgs(100), [
+    'changes',
+    '-s',
+    'submitted',
+    '-l',
+    '-m',
+    '101',
+    '...'
+  ])
+})
+
 test('parses submitted history summaries and descriptions', () => {
   const summaries = parseHistorySummaries(
     [
