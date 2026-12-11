@@ -4,7 +4,28 @@ import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
-import type { DiffSection, GetLatestItem, GetLatestResult, HistoryChange, HistoryDiff, HistorySnapshot, P4Service, PendingChange, PendingDiff, PendingFile, PendingSnapshot, PendingSubmitResult, RevertAndSyncResult, WorkspaceListResult } from './types'
+import type {
+  DiffSection,
+  GetLatestItem,
+  GetLatestResult,
+  HistoryChange,
+  HistoryDiff,
+  HistorySnapshot,
+  MergeClient,
+  MergePrepareResult,
+  MergePreviewResult,
+  MergeSubmitResult,
+  MergeTarget,
+  MergeTargetsResult,
+  P4Service,
+  PendingChange,
+  PendingDiff,
+  PendingFile,
+  PendingSnapshot,
+  PendingSubmitResult,
+  RevertAndSyncResult,
+  WorkspaceListResult
+} from './types'
 
 export const MAX_PENDING_CHANGES = 100
 export const DEFAULT_HISTORY_CHANGES = 100
@@ -27,6 +48,7 @@ export type P4RunnerOptions = {
   cwd: string
   env?: Record<string, string | undefined>
   timeoutMs?: number
+  input?: string
 }
 
 export type P4Runner = (
@@ -93,6 +115,99 @@ export function parseP4Records(output: string): string[][] {
       const value = line.startsWith('"') && line.endsWith('"') ? line.slice(1, -1) : line
       return value.split('|')
     })
+}
+
+export type MergeStreamInfo = {
+  stream: string
+  type: string
+  parent: string
+  name: string
+}
+
+export type TaggedMergeChange = {
+  changeId: string
+  status: string
+  user: string
+  client: string
+  description: string
+  files: string[]
+}
+
+function parseTaggedRecords(output: string): Record<string, unknown>[] {
+  return normalizeNewlines(output)
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line.startsWith('{') && line.endsWith('}'))
+    .map((line) => {
+      try {
+        return JSON.parse(line) as Record<string, unknown>
+      } catch {
+        return null
+      }
+    })
+    .filter((record): record is Record<string, unknown> => record !== null)
+}
+
+export function parseTaggedMergeChange(output: string): TaggedMergeChange {
+  const records = parseTaggedRecords(output)
+  const record = records.find(
+    (item) => typeof item.status === 'string' && typeof item.change === 'string'
+  )
+  if (!record) throw pluginError('action_failed', 'Unable to parse the submitted changelist.')
+  const files = Object.entries(record)
+    .filter(([key, value]) => /^depotFile\d+$/.test(key) && typeof value === 'string')
+    .sort(([left], [right]) => Number(left.slice(9)) - Number(right.slice(9)))
+    .map(([, value]) => String(value))
+  return {
+    changeId: String(record.change ?? ''),
+    status: String(record.status ?? ''),
+    user: String(record.user ?? ''),
+    client: String(record.client ?? ''),
+    description: String(record.desc ?? '').trimEnd(),
+    files
+  }
+}
+
+export function parseP4Streams(output: string): MergeStreamInfo[] {
+  const streams: MergeStreamInfo[] = []
+  for (const line of normalizeNewlines(output).split('\n')) {
+    const match = line.match(/^Stream\s+(\/\/\S+)\s+(\S+)\s+(\/\/\S+|none)\s+'(.*)'$/)
+    if (!match) continue
+    streams.push({ stream: match[1], type: match[2], parent: match[3], name: match[4] })
+  }
+  return streams
+}
+
+export function parseP4ClientNames(output: string): string[] {
+  return normalizeNewlines(output)
+    .split('\n')
+    .map((line) => line.match(/^Client\s+(\S+)\s+/)?.[1] ?? '')
+    .filter(Boolean)
+}
+
+export function parseP4SpecField(spec: string, field: string): string {
+  const match = normalizeNewlines(spec).match(new RegExp(`^${field}:\s*(.*)$`, 'm'))
+  return match?.[1]?.trim() ?? ''
+}
+
+export function parseP4SpecBlock(spec: string, field: string): string {
+  const lines = normalizeNewlines(spec).split('\n')
+  const start = lines.findIndex((line) => line === `${field}:`)
+  if (start < 0) return ''
+  const values: string[] = []
+  for (let index = start + 1; index < lines.length; index += 1) {
+    const line = lines[index]
+    if (!line.startsWith('\t')) break
+    values.push(line.slice(1))
+  }
+  return values.join('\n').trimEnd()
+}
+
+function parseOpenedDepotPaths(output: string): string[] {
+  return normalizeNewlines(output)
+    .split('\n')
+    .map((line) => line.match(/^(\/\/.+?)#\d+\s+-/)?.[1] ?? '')
+    .filter(Boolean)
 }
 
 export function buildHistoryChangesArgs(limit: number): string[] {
@@ -325,7 +440,7 @@ export function createExecP4Runner(executable: string): P4Runner {
         ...(options.env ?? {})
       })
 
-      execFile(
+      const child = (execFile(
         executable,
         [...args],
         {
@@ -349,7 +464,8 @@ export function createExecP4Runner(executable: string): P4Runner {
             spawnErrorCode
           })
         }
-      )
+      ) as unknown as { stdin?: { end(input: string): void } })
+      if (options.input !== undefined) child.stdin?.end(options.input)
     })
 }
 
@@ -794,6 +910,260 @@ async function createSubmitEditor(description: string): Promise<{
   }
 }
 
+type MergeInspection = {
+  source: TaggedMergeChange
+  sourceStream: string
+  targetStream: string
+  targetClient: string
+  targetRoot: string
+  targetFiles: string[]
+  revisionSpecs: string[]
+}
+
+function mergeBaseArgs(targetClient: string): string[] {
+  return ['-C', 'utf8', '-c', targetClient]
+}
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+async function readTaggedChange(
+  runner: P4Runner,
+  cwd: string,
+  changeId: string
+): Promise<TaggedMergeChange> {
+  const result = await runner(['-C', 'utf8', '-ztag', '-Mj', 'describe', '-s', changeId], {
+    cwd,
+    timeoutMs: 120000
+  })
+  if (result.code !== 0) throw commandFailure(['describe', '-s', changeId], result)
+  return parseTaggedMergeChange(result.stdout)
+}
+
+async function readClientSpec(
+  runner: P4Runner,
+  cwd: string,
+  client: string
+): Promise<{ stream: string; root: string }> {
+  const result = await runner(['-C', 'utf8', 'client', '-o', client], {
+    cwd,
+    timeoutMs: 120000
+  })
+  if (result.code !== 0) throw commandFailure(['client', '-o', client], result)
+  return {
+    stream: parseP4SpecField(result.stdout, 'Stream').replace(/\/+$/, ''),
+    root: parseP4SpecField(result.stdout, 'Root')
+  }
+}
+
+async function readStreamParent(
+  runner: P4Runner,
+  cwd: string,
+  stream: string
+): Promise<string> {
+  const result = await runner(['-C', 'utf8', 'stream', '-o', stream], {
+    cwd,
+    timeoutMs: 120000
+  })
+  if (result.code !== 0) throw commandFailure(['stream', '-o', stream], result)
+  return parseP4SpecField(result.stdout, 'Parent').replace(/\/+$/, '')
+}
+
+async function readP4Identity(runner: P4Runner, cwd: string): Promise<P4Info> {
+  const result = await runner(['-C', 'utf8', 'info'], { cwd, timeoutMs: 120000 })
+  if (result.code !== 0) throw commandFailure(['info'], result)
+  return parseP4Info(result.stdout)
+}
+
+async function buildMergeInspection(
+  runner: P4Runner,
+  cwd: string,
+  changeId: string,
+  targetStream: string,
+  targetClient: string
+): Promise<MergeInspection> {
+  const normalizedTarget = targetStream.replace(/\/+$/, '')
+  const sourceStream = await readStreamParent(runner, cwd, normalizedTarget)
+  if (!sourceStream || sourceStream === 'none') {
+    throw pluginError('invalid_params', `Target stream ${normalizedTarget} has no parent stream.`)
+  }
+
+  const clientSpec = await readClientSpec(runner, cwd, targetClient)
+  if (clientSpec.stream !== normalizedTarget) {
+    throw pluginError(
+      'invalid_params',
+      `Client ${targetClient} is bound to ${clientSpec.stream || 'no stream'}, not ${normalizedTarget}.`
+    )
+  }
+  if (!clientSpec.root || !existsSync(clientSpec.root)) {
+    throw pluginError('invalid_params', `Target client root does not exist: ${clientSpec.root}`)
+  }
+
+  const source = await readTaggedChange(runner, cwd, changeId)
+  if (source.status !== 'submitted') {
+    throw pluginError('invalid_params', `Source changelist ${changeId} is ${source.status}, not submitted.`)
+  }
+  if (source.files.length === 0) {
+    throw pluginError('invalid_params', `Source changelist ${changeId} has no affected files.`)
+  }
+
+  const prefix = `${sourceStream}/`
+  const targetFiles = source.files.map((sourceFile) => {
+    if (!sourceFile.startsWith(prefix)) {
+      throw pluginError(
+        'invalid_params',
+        `Source file ${sourceFile} is outside target parent stream ${sourceStream}.`
+      )
+    }
+    return `${normalizedTarget}${sourceFile.slice(sourceStream.length)}`
+  })
+
+  return {
+    source,
+    sourceStream,
+    targetStream: normalizedTarget,
+    targetClient,
+    targetRoot: clientSpec.root,
+    targetFiles,
+    revisionSpecs: targetFiles.map((file) => `${file}@${changeId},${changeId}`)
+  }
+}
+
+function sameFileSet(expected: readonly string[], actual: readonly string[]): boolean {
+  const left = [...new Set(expected)].sort()
+  const right = [...new Set(actual)].sort()
+  return left.length === right.length && left.every((value, index) => value === right[index])
+}
+
+async function assertTargetClean(
+  runner: P4Runner,
+  inspection: MergeInspection
+): Promise<void> {
+  const opened = await runner([...mergeBaseArgs(inspection.targetClient), 'opened'], {
+    cwd: inspection.targetRoot,
+    timeoutMs: 120000
+  })
+  const openedPaths = parseOpenedDepotPaths(opened.stdout)
+  if (opened.code !== 0 && !/not opened on this client/i.test(opened.stderr + opened.stdout)) {
+    throw commandFailure(['opened'], opened)
+  }
+  if (openedPaths.length > 0) {
+    throw pluginError('action_failed', `Target client ${inspection.targetClient} already has opened files.`)
+  }
+
+  const reconcile = await runner(
+    [...mergeBaseArgs(inspection.targetClient), 'reconcile', '-n', ...inspection.targetFiles],
+    { cwd: inspection.targetRoot, timeoutMs: 120000 }
+  )
+  const reconcileText = (reconcile.stdout + reconcile.stderr).trim()
+  if (reconcile.code !== 0 && !/no file\(s\) to reconcile/i.test(reconcileText)) {
+    throw commandFailure(['reconcile', '-n'], reconcile)
+  }
+  if (reconcileText && !/no file\(s\) to reconcile/i.test(reconcileText)) {
+    throw pluginError('action_failed', `Affected target files have local changes:\n${reconcileText}`)
+  }
+}
+
+async function previewMergeActions(
+  runner: P4Runner,
+  inspection: MergeInspection
+): Promise<{ status: 'ready' | 'already_integrated'; syncPreview: string; mergePreview: string }> {
+  const sync = await runner(
+    [...mergeBaseArgs(inspection.targetClient), 'sync', '-n', ...inspection.targetFiles],
+    { cwd: inspection.targetRoot, timeoutMs: 120000 }
+  )
+  if (sync.code !== 0) throw commandFailure(['sync', '-n'], sync)
+
+  const merge = await runner(
+    [
+      ...mergeBaseArgs(inspection.targetClient),
+      'merge',
+      '-n',
+      '-Af',
+      '-S',
+      inspection.targetStream,
+      '-r',
+      ...inspection.revisionSpecs
+    ],
+    { cwd: inspection.targetRoot, timeoutMs: 120000 }
+  )
+  const mergeText = (merge.stdout + merge.stderr).trim()
+  if (merge.code !== 0 && !/All revision\(s\) already integrated\./i.test(mergeText)) {
+    throw commandFailure(['merge', '-n'], merge)
+  }
+  return {
+    status: /All revision\(s\) already integrated\./i.test(mergeText)
+      ? 'already_integrated'
+      : 'ready',
+    syncPreview: (sync.stdout + sync.stderr).trim(),
+    mergePreview: mergeText
+  }
+}
+
+async function readChangeSpec(
+  runner: P4Runner,
+  cwd: string,
+  targetClient: string,
+  changeId: string
+): Promise<string> {
+  const result = await runner([...mergeBaseArgs(targetClient), 'change', '-o', changeId], {
+    cwd,
+    timeoutMs: 120000
+  })
+  if (result.code !== 0) throw commandFailure(['change', '-o', changeId], result)
+  return result.stdout
+}
+
+async function createPendingChange(
+  runner: P4Runner,
+  cwd: string,
+  targetClient: string,
+  user: string,
+  description: string
+): Promise<string> {
+  const descriptionLines = normalizeNewlines(description).split('\n')
+  const spec = [
+    'Change:\tnew',
+    '',
+    `Client:\t${targetClient}`,
+    '',
+    `User:\t${user}`,
+    '',
+    'Status:\tnew',
+    '',
+    'Description:',
+    ...descriptionLines.map((line) => `\t${line}`),
+    ''
+  ].join('\n')
+  const result = await runner([...mergeBaseArgs(targetClient), 'change', '-i'], {
+    cwd,
+    input: spec,
+    timeoutMs: 120000
+  })
+  const match = (result.stdout + result.stderr).match(/Change\s+(\d+)\s+created/i)
+  if (result.code !== 0 || !match) throw commandFailure(['change', '-i'], result)
+  return match[1]
+}
+
+async function assertNoUnresolved(
+  runner: P4Runner,
+  inspection: MergeInspection,
+  changeId: string
+): Promise<void> {
+  const result = await runner(
+    [...mergeBaseArgs(inspection.targetClient), 'resolve', '-n', '-c', changeId],
+    { cwd: inspection.targetRoot, timeoutMs: 120000 }
+  )
+  const text = (result.stdout + result.stderr).trim()
+  if (result.code !== 0 && !/No file\(s\) to resolve\./i.test(text)) {
+    throw commandFailure(['resolve', '-n', '-c', changeId], result)
+  }
+  if (text && !/^No file\(s\) to resolve\.?$/im.test(text)) {
+    throw pluginError('action_failed', `Pending changelist ${changeId} still has unresolved files:\n${text}`)
+  }
+}
+
 export class OrcaP4Service implements P4Service {
   async listWorkspaces(): Promise<WorkspaceListResult> {
     const [listing, context] = await Promise.all([
@@ -1087,6 +1457,325 @@ export class OrcaP4Service implements P4Service {
     const runner = await this.runner()
     const section = await buildFileDiff(runner, workspace.path, file)
     return limitDiffSections([section], MAX_DIFF_CHARS).sections[0]
+  }
+
+  async listMergeTargets(input: {
+    workspaceId: string
+    changeId: string
+  }): Promise<MergeTargetsResult> {
+    const workspace = await this.resolveWorkspace(input.workspaceId)
+    const runner = await this.runner()
+    const source = await readTaggedChange(runner, workspace.path, input.changeId)
+    if (source.status !== 'submitted') {
+      throw pluginError(
+        'invalid_params',
+        `Source changelist ${input.changeId} is ${source.status}, not submitted.`
+      )
+    }
+    if (source.files.length === 0) {
+      throw pluginError('invalid_params', `Source changelist ${input.changeId} has no affected files.`)
+    }
+
+    const depotRoot = `//${source.files[0].split('/')[2]}/...`
+    const streamsResult = await runner(['-C', 'utf8', 'streams', depotRoot], {
+      cwd: workspace.path,
+      timeoutMs: 120000
+    })
+    if (streamsResult.code !== 0) throw commandFailure(['streams'], streamsResult)
+    const streams = parseP4Streams(streamsResult.stdout)
+    const sourceStream =
+      streams
+        .filter((stream) => source.files.every((file) => file.startsWith(`${stream.stream}/`)))
+        .sort((left, right) => right.stream.length - left.stream.length)[0]?.stream ?? ''
+    if (!sourceStream) {
+      throw pluginError('action_failed', 'Unable to determine the source stream for this changelist.')
+    }
+
+    const identity = await readP4Identity(runner, workspace.path)
+    const clientsResult = await runner(['-C', 'utf8', 'clients', '-u', identity.user], {
+      cwd: workspace.path,
+      timeoutMs: 120000
+    })
+    if (clientsResult.code !== 0) throw commandFailure(['clients', '-u', identity.user], clientsResult)
+
+    const clients: MergeClient[] = []
+    const clientStreams = new Map<string, string>()
+    for (const client of parseP4ClientNames(clientsResult.stdout)) {
+      try {
+        const spec = await readClientSpec(runner, workspace.path, client)
+        if (spec.stream) {
+          clients.push({ client, root: spec.root })
+          clientStreams.set(client, spec.stream)
+        }
+      } catch {
+        // Skip clients that cannot be read from this machine.
+      }
+    }
+
+    const targets: MergeTarget[] = streams
+      .filter((stream) => stream.parent === sourceStream && stream.stream !== sourceStream)
+      .map((stream) => ({
+        stream: stream.stream,
+        name: stream.name,
+        type: stream.type,
+        clients: clients.filter((client) => clientStreams.get(client.client) === stream.stream)
+      }))
+
+    return {
+      sourceChangeId: input.changeId,
+      sourceStream,
+      description: source.description,
+      sourceFiles: source.files,
+      clients,
+      targets
+    }
+  }
+
+  async previewMerge(input: {
+    workspaceId: string
+    changeId: string
+    targetStream: string
+    targetClient: string
+  }): Promise<MergePreviewResult> {
+    const workspace = await this.resolveWorkspace(input.workspaceId)
+    const runner = await this.runner()
+    const inspection = await buildMergeInspection(
+      runner,
+      workspace.path,
+      input.changeId,
+      input.targetStream,
+      input.targetClient
+    )
+    await assertTargetClean(runner, inspection)
+    const preview = await previewMergeActions(runner, inspection)
+    return {
+      status: preview.status,
+      sourceChangeId: input.changeId,
+      sourceStream: inspection.sourceStream,
+      targetStream: inspection.targetStream,
+      targetClient: inspection.targetClient,
+      description: inspection.source.description,
+      sourceFiles: inspection.source.files,
+      targetFiles: inspection.targetFiles,
+      syncPreview: preview.syncPreview,
+      mergePreview: preview.mergePreview
+    }
+  }
+
+  async prepareMerge(input: {
+    workspaceId: string
+    changeId: string
+    targetStream: string
+    targetClient: string
+  }): Promise<MergePrepareResult> {
+    const workspace = await this.resolveWorkspace(input.workspaceId)
+    const runner = await this.runner()
+    const inspection = await buildMergeInspection(
+      runner,
+      workspace.path,
+      input.changeId,
+      input.targetStream,
+      input.targetClient
+    )
+    await assertTargetClean(runner, inspection)
+    const preview = await previewMergeActions(runner, inspection)
+    if (preview.status === 'already_integrated') {
+      return {
+        status: 'already_integrated',
+        sourceChangeId: input.changeId,
+        pendingChangeId: null,
+        targetStream: inspection.targetStream,
+        targetClient: inspection.targetClient,
+        description: inspection.source.description,
+        files: inspection.targetFiles,
+        merge: preview.mergePreview,
+        resolve: '',
+        diff: ''
+      }
+    }
+
+    const identity = await readP4Identity(runner, inspection.targetRoot)
+    const sync = await runner(
+      [...mergeBaseArgs(inspection.targetClient), 'sync', ...inspection.targetFiles],
+      { cwd: inspection.targetRoot, timeoutMs: 120000 }
+    )
+    if (sync.code !== 0) throw commandFailure(['sync'], sync)
+
+    const pendingChangeId = await createPendingChange(
+      runner,
+      inspection.targetRoot,
+      inspection.targetClient,
+      identity.user,
+      inspection.source.description
+    )
+
+    try {
+      const merge = await runner(
+        [
+          ...mergeBaseArgs(inspection.targetClient),
+          'merge',
+          '-Af',
+          '-S',
+          inspection.targetStream,
+          '-r',
+          '-c',
+          pendingChangeId,
+          ...inspection.revisionSpecs
+        ],
+        { cwd: inspection.targetRoot, timeoutMs: 120000 }
+      )
+      if (merge.code !== 0) throw commandFailure(['merge'], merge)
+
+      const resolve = await runner(
+        [...mergeBaseArgs(inspection.targetClient), 'resolve', '-am', '-c', pendingChangeId],
+        { cwd: inspection.targetRoot, timeoutMs: 120000 }
+      )
+      const resolveText = (resolve.stdout + resolve.stderr).trim()
+      if (resolve.code !== 0 && !/No file\(s\) to resolve\./i.test(resolveText)) {
+        throw commandFailure(['resolve', '-am'], resolve)
+      }
+
+      await assertNoUnresolved(runner, inspection, pendingChangeId)
+
+      const opened = await runner(
+        [...mergeBaseArgs(inspection.targetClient), 'opened', '-c', pendingChangeId],
+        { cwd: inspection.targetRoot, timeoutMs: 120000 }
+      )
+      if (opened.code !== 0) throw commandFailure(['opened', '-c', pendingChangeId], opened)
+      const openedFiles = parseOpenedDepotPaths(opened.stdout)
+      if (!sameFileSet(inspection.targetFiles, openedFiles)) {
+        throw pluginError(
+          'action_failed',
+          `Prepared changelist ${pendingChangeId} does not match the expected target files.`
+        )
+      }
+
+      const pendingSpec = await readChangeSpec(
+        runner,
+        inspection.targetRoot,
+        inspection.targetClient,
+        pendingChangeId
+      )
+      const pendingStatus = parseP4SpecField(pendingSpec, 'Status')
+      const pendingClient = parseP4SpecField(pendingSpec, 'Client')
+      const pendingDescription = parseP4SpecBlock(pendingSpec, 'Description')
+      if (
+        pendingStatus !== 'pending' ||
+        pendingClient !== inspection.targetClient ||
+        pendingDescription !== inspection.source.description
+      ) {
+        throw pluginError(
+          'action_failed',
+          `Prepared changelist ${pendingChangeId} failed client, status, or description validation.`
+        )
+      }
+
+      const diff = await runner(
+        [...mergeBaseArgs(inspection.targetClient), 'diff', '-du', ...inspection.targetFiles],
+        { cwd: inspection.targetRoot, timeoutMs: 120000 }
+      )
+      if (diff.code !== 0) throw commandFailure(['diff', '-du'], diff)
+
+      return {
+        status: 'prepared',
+        sourceChangeId: input.changeId,
+        pendingChangeId,
+        targetStream: inspection.targetStream,
+        targetClient: inspection.targetClient,
+        description: pendingDescription,
+        files: openedFiles,
+        merge: (merge.stdout + merge.stderr).trim(),
+        resolve: resolveText,
+        diff: (diff.stdout + diff.stderr).trim()
+      }
+    } catch (error) {
+      throw pluginError(
+        'action_failed',
+        `Preparation stopped. Pending changelist ${pendingChangeId} was left for inspection. ${errorText(error)}`
+      )
+    }
+  }
+
+  async submitMerge(input: {
+    workspaceId: string
+    changeId: string
+    targetStream: string
+    targetClient: string
+    pendingChangeId: string
+  }): Promise<MergeSubmitResult> {
+    if (!/^\d+$/.test(input.pendingChangeId)) {
+      throw pluginError('invalid_params', `Invalid pending changelist: ${input.pendingChangeId}`)
+    }
+    const workspace = await this.resolveWorkspace(input.workspaceId)
+    const runner = await this.runner()
+    const inspection = await buildMergeInspection(
+      runner,
+      workspace.path,
+      input.changeId,
+      input.targetStream,
+      input.targetClient
+    )
+
+    const pendingSpec = await readChangeSpec(
+      runner,
+      inspection.targetRoot,
+      inspection.targetClient,
+      input.pendingChangeId
+    )
+    const pendingStatus = parseP4SpecField(pendingSpec, 'Status')
+    const pendingClient = parseP4SpecField(pendingSpec, 'Client')
+    const pendingDescription = parseP4SpecBlock(pendingSpec, 'Description')
+    if (
+      pendingStatus !== 'pending' ||
+      pendingClient !== inspection.targetClient ||
+      pendingDescription !== inspection.source.description
+    ) {
+      throw pluginError(
+        'action_failed',
+        `Pending changelist ${input.pendingChangeId} failed client, status, or description validation.`
+      )
+    }
+
+    await assertNoUnresolved(runner, inspection, input.pendingChangeId)
+    const opened = await runner(
+      [...mergeBaseArgs(inspection.targetClient), 'opened', '-c', input.pendingChangeId],
+      { cwd: inspection.targetRoot, timeoutMs: 120000 }
+    )
+    if (opened.code !== 0) throw commandFailure(['opened', '-c', input.pendingChangeId], opened)
+    const openedFiles = parseOpenedDepotPaths(opened.stdout)
+    if (!sameFileSet(inspection.targetFiles, openedFiles)) {
+      throw pluginError(
+        'action_failed',
+        `Pending changelist ${input.pendingChangeId} does not match the expected target files.`
+      )
+    }
+
+    const submit = await runner(
+      [...mergeBaseArgs(inspection.targetClient), 'submit', '-c', input.pendingChangeId],
+      { cwd: inspection.targetRoot, timeoutMs: 120000 }
+    )
+    if (submit.code !== 0) throw commandFailure(['submit', '-c', input.pendingChangeId], submit)
+    const submittedChangeId = parseSubmittedChangeId(submit.stdout) ?? input.pendingChangeId
+    const final = await readTaggedChange(runner, inspection.targetRoot, submittedChangeId)
+    if (final.status !== 'submitted' || final.description !== inspection.source.description) {
+      throw pluginError('action_failed', 'Submitted merge failed final description/status validation.')
+    }
+    if (!sameFileSet(inspection.targetFiles, final.files)) {
+      throw pluginError('action_failed', 'Submitted merge file set does not match the preview.')
+    }
+
+    const verification = await previewMergeActions(runner, inspection)
+    return {
+      status: 'submitted',
+      sourceChangeId: input.changeId,
+      submittedChangeId,
+      targetStream: inspection.targetStream,
+      targetClient: inspection.targetClient,
+      description: final.description,
+      files: final.files,
+      submit: (submit.stdout + submit.stderr).trim(),
+      verification: verification.mergePreview
+    }
   }
 
   async listHistory(input?: {

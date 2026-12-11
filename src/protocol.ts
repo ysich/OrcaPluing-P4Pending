@@ -1,6 +1,10 @@
 import type {
   GetLatestResult,
   HistoryDiff,
+  MergePrepareResult,
+  MergePreviewResult,
+  MergeSubmitResult,
+  MergeTargetsResult,
   HistorySnapshot,
   DiffSection,
   PendingDiff,
@@ -39,6 +43,32 @@ declare module 'orca' {
     'p4.pending.fileDiff': {
       input: { workspaceId: string; changeId: string; depotPath: string }
       output: DiffSection
+    }
+    /** Lists mergeable target streams and local clients for a submitted changelist. */
+    'p4.merge.targets': {
+      input: { workspaceId: string; changeId: string }
+      output: MergeTargetsResult
+    }
+    /** Previews an exact-range P4 stream merge without changing the target. */
+    'p4.merge.preview': {
+      input: { workspaceId: string; changeId: string; targetStream: string; targetClient: string }
+      output: MergePreviewResult
+    }
+    /** Prepares a pending target changelist and resolves safe merge actions. */
+    'p4.merge.prepare': {
+      input: { workspaceId: string; changeId: string; targetStream: string; targetClient: string }
+      output: MergePrepareResult
+    }
+    /** Submits a prepared merge changelist after validation. */
+    'p4.merge.submit': {
+      input: {
+        workspaceId: string
+        changeId: string
+        targetStream: string
+        targetClient: string
+        pendingChangeId: string
+      }
+      output: MergeSubmitResult
     }
     /** Opens one pending file in the current Orca workspace. */
     'p4.file.open': {

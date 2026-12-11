@@ -18,6 +18,7 @@ Orca sidebar plugin for browsing Perforce pending changelists in the current wor
 - Get Latest previews `p4 sync -s -n`, then runs `p4 sync -s` only after confirmation; local modifications are never force-overwritten.
 - Get Latest lists blocked local modifications with checkboxes, all selected by default. The separate restore action runs `p4 revert` for selected opened files and `p4 sync -f` for all selected files; it is confirmed again and is irreversible.
 - Right-click any pending row to open an actions menu: `Submit?` or `Copy changelist number`.
+- Right-click any submitted History row to preview and merge its exact CL into a direct child stream; the target client must be dedicated to that stream and clean.
 - Submit opens an editable, prefilled description and requires explicit confirmation before committing the whole changelist.
 - Right-click a pending diff section and choose `Open file` to open that file in Orca.
 - Handles text edits, added files, deleted files and binary-file summaries.
@@ -93,6 +94,7 @@ orca plugin open local.p4-pending --panel p4-pending
 - Local workspaces only. SSH and remote runtime workspaces are refused.
 - At most 100 pending changelists and 2,000 opened files are listed.
 - History pages 100 submitted changelists at a time and is capped at 500 per view.
+- Merge targets are direct child streams; the target client must be clean, the exact `@CL,CL` range is used, and unresolved merges stop before submit.
 - The initial changelist diff is capped at 80,000 characters; truncated pending files load individually when first expanded, with a separate 80,000-character cap per file.
 - P4 commands are executed without a shell, using explicit argument arrays.
 - Submit uses a temporary `P4EDITOR` that replaces only the Description block in P4's own submit spec, preserving the Files section. The description is passed through a base64 environment variable, avoiding command-line charset conversion.

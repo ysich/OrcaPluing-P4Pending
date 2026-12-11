@@ -8,6 +8,7 @@ import {
   buildHistoryChangesArgs,
   buildUnifiedDiff,
   buildFileDiff,
+  createExecP4Runner,
   chooseSuggestedChange,
   isBinaryFileType,
   replaceSubmitDescription,
@@ -17,6 +18,11 @@ import {
   parseDescribeDiffSections,
   parseHistorySummaries,
   parseOpenedRecords,
+  parseP4ClientNames,
+  parseP4SpecBlock,
+  parseP4SpecField,
+  parseP4Streams,
+  parseTaggedMergeChange,
   parsePendingSummaries,
   parseSubmittedChangeId,
   parseUnifiedDiffSections,
@@ -102,6 +108,16 @@ test('builds a unified diff for regular text changes', async () => {
   assert.match(result.text, /\+new/)
 })
 
+test('forwards stdin to the p4 runner', async () => {
+  const runner = createExecP4Runner(process.execPath)
+  const result = await runner(
+    ['-e', "process.stdin.setEncoding('utf8'); let value=''; process.stdin.on('data', chunk => value += chunk); process.stdin.on('end', () => process.stdout.write(value))"],
+    { cwd: tmpdir(), input: 'merge-description' }
+  )
+  assert.equal(result.code, 0)
+  assert.equal(result.stdout, 'merge-description')
+})
+
 test('builds one file diff on demand for lazy loading', async () => {
   const file = {
     depotPath: '//depot/Activity.SeasonTask.cs',
@@ -137,6 +153,48 @@ test('parses submitted changelist numbers', () => {
   )
   assert.equal(parseSubmittedChangeId('nothing submitted'), null)
 })
+test('parses merge targets and tagged submitted changes', () => {
+  const change = parseTaggedMergeChange(
+    JSON.stringify({
+      action0: 'edit',
+      change: '3821517',
+      client: 'client-a',
+      depotFile0: '//paproj/trunk/a.cs',
+      desc: 'merge me',
+      status: 'submitted',
+      user: 'alice'
+    })
+  )
+  assert.equal(change.changeId, '3821517')
+  assert.equal(change.status, 'submitted')
+  assert.deepEqual(change.files, ['//paproj/trunk/a.cs'])
+
+  const streams = parseP4Streams(
+    "Stream //paproj/dev development //paproj/trunk 'dev'\n" +
+      "Stream //paproj/release development //paproj/trunk 'release'"
+  )
+  assert.equal(streams.length, 2)
+  assert.equal(streams[1].parent, '//paproj/trunk')
+
+  const clients = parseP4ClientNames(
+    "Client release-client 2026/12/11 root D:\\xgame_release 'merge target'"
+  )
+  assert.deepEqual(clients, ['release-client'])
+
+  const spec = [
+    'Client:\trelease-client',
+    '',
+    'Status:\tpending',
+    '',
+    'Description:',
+    '\tmerge me',
+    '\tsecond line',
+    ''
+  ].join('\n')
+  assert.equal(parseP4SpecField(spec, 'Client'), 'release-client')
+  assert.equal(parseP4SpecBlock(spec, 'Description'), 'merge me\nsecond line')
+})
+
 test('lists history from all users in the current client view', () => {
   assert.deepEqual(buildHistoryChangesArgs(100), [
     'changes',

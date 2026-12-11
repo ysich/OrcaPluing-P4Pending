@@ -4,7 +4,7 @@ import { pendingDiffFixture, pendingSnapshotFixture } from './fixtures'
 import { activateWith } from './worker'
 import type { P4Service } from './types'
 
-test('registers the list, diff, open-file and submit handlers', async () => {
+test('registers the list, diff, merge, open-file and submit handlers', async () => {
   let openedPath = ''
   let submittedDescription = ''
   let revertedPaths: string[] = []
@@ -24,6 +24,49 @@ test('registers the list, diff, open-file and submit handlers', async () => {
       text: '@@ -1 +1 @@\n-old\n+new',
       binary: false,
       truncated: false
+    }),
+    listMergeTargets: async ({ changeId }) => ({
+      sourceChangeId: changeId,
+      sourceStream: '//paproj/trunk',
+      description: 'SeasonTask validation',
+      sourceFiles: ['//paproj/trunk/a.cs'],
+      clients: [],
+      targets: []
+    }),
+    previewMerge: async ({ changeId, targetStream, targetClient }) => ({
+      status: 'ready',
+      sourceChangeId: changeId,
+      sourceStream: '//paproj/trunk',
+      targetStream,
+      targetClient,
+      description: 'SeasonTask validation',
+      sourceFiles: ['//paproj/trunk/a.cs'],
+      targetFiles: ['//paproj/release/a.cs'],
+      syncPreview: '',
+      mergePreview: 'merge preview'
+    }),
+    prepareMerge: async ({ changeId, targetStream, targetClient }) => ({
+      status: 'prepared',
+      sourceChangeId: changeId,
+      pendingChangeId: '3820999',
+      targetStream,
+      targetClient,
+      description: 'SeasonTask validation',
+      files: ['//paproj/release/a.cs'],
+      merge: 'merge',
+      resolve: 'No file(s) to resolve.',
+      diff: ''
+    }),
+    submitMerge: async ({ changeId, targetStream, targetClient, pendingChangeId }) => ({
+      status: 'submitted',
+      sourceChangeId: changeId,
+      submittedChangeId: pendingChangeId,
+      targetStream,
+      targetClient,
+      description: 'SeasonTask validation',
+      files: ['//paproj/release/a.cs'],
+      submit: 'Change 3820999 submitted.',
+      verification: 'All revision(s) already integrated.'
     }),
     openFile: async ({ depotPath }) => {
       openedPath = depotPath
@@ -113,6 +156,49 @@ test('registers the list, diff, open-file and submit handlers', async () => {
       })
     ).text,
     '@@ -1 +1 @@\n-old\n+new'
+  )
+  assert.equal(
+    (
+      await worker.request('p4.merge.targets', {
+        workspaceId: 'workspace-xgame',
+        changeId: '3820172'
+      })
+    ).sourceStream,
+    '//paproj/trunk'
+  )
+  assert.equal(
+    (
+      await worker.request('p4.merge.preview', {
+        workspaceId: 'workspace-xgame',
+        changeId: '3820172',
+        targetStream: '//paproj/release',
+        targetClient: 'release-client'
+      })
+    ).status,
+    'ready'
+  )
+  assert.equal(
+    (
+      await worker.request('p4.merge.prepare', {
+        workspaceId: 'workspace-xgame',
+        changeId: '3820172',
+        targetStream: '//paproj/release',
+        targetClient: 'release-client'
+      })
+    ).pendingChangeId,
+    '3820999'
+  )
+  assert.equal(
+    (
+      await worker.request('p4.merge.submit', {
+        workspaceId: 'workspace-xgame',
+        changeId: '3820172',
+        targetStream: '//paproj/release',
+        targetClient: 'release-client',
+        pendingChangeId: '3820999'
+      })
+    ).submittedChangeId,
+    '3820999'
   )
   assert.deepEqual(
     await worker.request('p4.file.open', {

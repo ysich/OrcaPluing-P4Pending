@@ -24,6 +24,7 @@ const elements = {
   copyTip: document.getElementById('copy-tip'),
   contextMenu: document.getElementById('context-menu'),
   contextChangeLabel: document.getElementById('context-change-label'),
+  contextMerge: document.getElementById('context-merge'),
   contextSubmit: document.getElementById('context-submit'),
   contextCopy: document.getElementById('context-copy'),
   submitModal: document.getElementById('submit-modal'),
@@ -34,6 +35,22 @@ const elements = {
   submitError: document.getElementById('submit-error'),
   submitCancel: document.getElementById('submit-cancel'),
   submitConfirm: document.getElementById('submit-confirm'),
+  mergeModal: document.getElementById('merge-modal'),
+  mergeSourceCl: document.getElementById('merge-source-cl'),
+  mergeSourceStream: document.getElementById('merge-source-stream'),
+  mergeDescription: document.getElementById('merge-description'),
+  mergeTargetStream: document.getElementById('merge-target-stream'),
+  mergeTargetClient: document.getElementById('merge-target-client'),
+  mergeClientOptions: document.getElementById('merge-client-options'),
+  mergeTargetHint: document.getElementById('merge-target-hint'),
+  mergePreviewBlock: document.getElementById('merge-preview-block'),
+  mergePreviewSummary: document.getElementById('merge-preview-summary'),
+  mergeFileList: document.getElementById('merge-file-list'),
+  mergePreviewOutput: document.getElementById('merge-preview-output'),
+  mergeError: document.getElementById('merge-error'),
+  mergeCancel: document.getElementById('merge-cancel'),
+  mergePreviewButton: document.getElementById('merge-preview-button'),
+  mergeConfirm: document.getElementById('merge-confirm'),
   getLatestModal: document.getElementById('get-latest-modal'),
   getLatestWorkspace: document.getElementById('get-latest-workspace'),
   getLatestSummary: document.getElementById('get-latest-summary'),
@@ -88,6 +105,10 @@ let copyTipTimer = null
 let contextTarget = null
 let submitTarget = null
 let submitBusy = false
+let mergeTarget = null
+let mergeTargets = null
+let mergePreviewResult = null
+let mergeBusy = false
 let getLatestBusy = false
 let getLatestSource = null
 let getLatestBlockedItems = []
@@ -214,7 +235,7 @@ function showContextMenu(change, event, row, kind) {
   contextTarget = { change, row, kind }
   const suffix = kind === 'pending'
     ? `${change.files.length} 个文件`
-    : 'History · 只读'
+    : 'History · 可 Merge'
   elements.contextChangeLabel.textContent = `${changeLabel(change)} · ${suffix}`
   elements.contextOpenFile.hidden = true
   elements.contextCopy.hidden = false
@@ -224,6 +245,8 @@ function showContextMenu(change, event, row, kind) {
   elements.contextSubmit.title = elements.contextSubmit.disabled
     ? 'Submit 只适用于非空 numbered pending changelist'
     : '编辑描述并提交该 changelist'
+  elements.contextMerge.hidden = kind !== 'history'
+  elements.contextMerge.disabled = kind !== 'history'
   elements.contextMenu.hidden = false
   positionContextMenu(event)
 }
@@ -238,6 +261,7 @@ function showDiffContextMenu(section, event) {
   elements.contextChangeLabel.textContent = section.displayPath || section.depotPath || 'Diff file'
   elements.contextSubmit.hidden = true
   elements.contextCopy.hidden = true
+  elements.contextMerge.hidden = true
   elements.contextOpenFile.hidden = false
   elements.contextOpenFile.disabled = !canOpen
   elements.contextOpenFile.title = canOpen
@@ -279,6 +303,247 @@ function closeSubmitModal() {
   if (submitBusy) return
   elements.submitModal.hidden = true
   submitTarget = null
+}
+
+function showMergeError(message) {
+  elements.mergeError.textContent = message
+  elements.mergeError.hidden = false
+}
+
+function clearMergePreview() {
+  mergePreviewResult = null
+  elements.mergePreviewBlock.hidden = true
+  elements.mergePreviewSummary.replaceChildren()
+  elements.mergeFileList.replaceChildren()
+  elements.mergePreviewOutput.textContent = ''
+  elements.mergeConfirm.disabled = true
+}
+
+function selectedMergeTarget() {
+  const stream = elements.mergeTargetStream.value
+  const target = mergeTargets?.targets.find((item) => item.stream === stream) ?? null
+  return { stream, target, client: elements.mergeTargetClient.value.trim() }
+}
+
+function updateMergeClientHint() {
+  const selection = selectedMergeTarget()
+  const clients = selection.target?.clients ?? []
+  elements.mergeTargetHint.textContent = clients.length > 0
+    ? 'Suggested clients: ' + clients.map((item) => item.client).join(', ')
+    : 'No local client is mapped to this stream. Enter one manually.'
+  elements.mergePreviewButton.disabled = mergeBusy || !selection.stream || !selection.client
+}
+
+function populateMergeTargets(result) {
+  mergeTargets = result
+  elements.mergeSourceStream.textContent = result.sourceStream
+  elements.mergeDescription.textContent = result.description
+  elements.mergeTargetStream.replaceChildren()
+  elements.mergeClientOptions.replaceChildren()
+
+  for (const client of result.clients ?? []) {
+    const option = document.createElement('option')
+    option.value = client.client
+    option.label = client.root
+    elements.mergeClientOptions.append(option)
+  }
+
+  for (const target of result.targets ?? []) {
+    const option = document.createElement('option')
+    option.value = target.stream
+    option.textContent = target.name + ' — ' + target.stream
+    elements.mergeTargetStream.append(option)
+  }
+
+  const firstTarget =
+    result.targets?.find((target) => target.clients?.length > 0) ??
+    result.targets?.[0] ??
+    null
+  elements.mergeTargetStream.value = firstTarget?.stream ?? ''
+  elements.mergeTargetClient.value = firstTarget?.clients?.[0]?.client ?? ''
+  updateMergeClientHint()
+}
+
+async function openMergeModal(change) {
+  if (!change || activeTab !== 'history') return
+  const source = activeSnapshot()
+  if (!source?.workspace?.id) return
+
+  mergeTarget = change
+  mergeTargets = null
+  mergePreviewResult = null
+  mergeBusy = false
+  elements.mergeSourceCl.textContent = changeLabel(change)
+  elements.mergeSourceStream.textContent = 'Loading…'
+  elements.mergeDescription.textContent = change.description || ''
+  elements.mergeTargetStream.replaceChildren()
+  elements.mergeTargetClient.value = ''
+  elements.mergeClientOptions.replaceChildren()
+  elements.mergeTargetHint.textContent = ''
+  elements.mergeError.textContent = ''
+  elements.mergeError.hidden = true
+  elements.mergePreviewButton.disabled = true
+  elements.mergeConfirm.disabled = true
+  elements.mergeCancel.disabled = false
+  elements.mergePreviewButton.textContent = 'Preview merge'
+  elements.mergeConfirm.textContent = 'Merge & Submit'
+  clearMergePreview()
+  elements.mergeModal.hidden = false
+
+  try {
+    const result = await orca.plugin.request(
+      'p4.merge.targets',
+      { workspaceId: source.workspace.id, changeId: change.id },
+      { timeoutMs: 120000 }
+    )
+    populateMergeTargets(result)
+    if (!result.targets?.length) {
+      showMergeError('No child stream targets were found for this changelist.')
+    }
+  } catch (error) {
+    elements.mergeSourceStream.textContent = 'Unavailable'
+    showMergeError(errorText(error))
+  }
+}
+
+function closeMergeModal() {
+  if (mergeBusy) return
+  elements.mergeModal.hidden = true
+  mergeTarget = null
+  mergeTargets = null
+  mergePreviewResult = null
+}
+
+function renderMergePreview(result) {
+  mergePreviewResult = result
+  elements.mergePreviewBlock.hidden = false
+  elements.mergePreviewSummary.replaceChildren(
+    createBadge(
+      result.status === 'already_integrated' ? 'Already integrated' : 'Ready',
+      result.status === 'already_integrated' ? '' : 'accent'
+    ),
+    createBadge(String(result.targetFiles.length) + ' files')
+  )
+  elements.mergeFileList.replaceChildren()
+  for (const file of result.targetFiles) {
+    const row = document.createElement('div')
+    row.className = 'merge-file-row'
+    row.textContent = file
+    elements.mergeFileList.append(row)
+  }
+  elements.mergePreviewOutput.textContent = [result.syncPreview, result.mergePreview]
+    .filter(Boolean)
+    .join('\n\n')
+  elements.mergeConfirm.disabled = result.status !== 'ready' || mergeBusy
+}
+
+async function previewSelectedMerge() {
+  if (mergeBusy || !mergeTarget) return
+  const source = activeSnapshot()
+  const selection = selectedMergeTarget()
+  if (!source?.workspace?.id) return
+  if (!selection.stream || !selection.client) {
+    showMergeError('Select a target branch and client.')
+    return
+  }
+
+  mergeBusy = true
+  mergePreviewResult = null
+  elements.mergeError.hidden = true
+  elements.mergePreviewButton.disabled = true
+  elements.mergeConfirm.disabled = true
+  elements.mergeCancel.disabled = true
+  elements.mergePreviewButton.textContent = 'Previewing…'
+  clearMergePreview()
+
+  try {
+    const result = await orca.plugin.request(
+      'p4.merge.preview',
+      {
+        workspaceId: source.workspace.id,
+        changeId: mergeTarget.id,
+        targetStream: selection.stream,
+        targetClient: selection.client
+      },
+      { timeoutMs: 120000 }
+    )
+    renderMergePreview(result)
+  } catch (error) {
+    showMergeError(errorText(error))
+  } finally {
+    mergeBusy = false
+    elements.mergePreviewButton.textContent = 'Preview merge'
+    elements.mergeCancel.disabled = false
+    elements.mergePreviewButton.disabled = !selection.stream || !selection.client
+    if (mergePreviewResult?.status === 'ready') elements.mergeConfirm.disabled = false
+  }
+}
+
+async function commitSelectedMerge() {
+  if (mergeBusy || !mergeTarget || mergePreviewResult?.status !== 'ready') return
+  const source = activeSnapshot()
+  const selection = selectedMergeTarget()
+  if (!source?.workspace?.id || !selection.stream || !selection.client) return
+
+  mergeBusy = true
+  elements.mergeError.hidden = true
+  elements.mergeCancel.disabled = true
+  elements.mergePreviewButton.disabled = true
+  elements.mergeConfirm.disabled = true
+  elements.mergeConfirm.textContent = 'Preparing…'
+
+  try {
+    const prepared = await orca.plugin.request(
+      'p4.merge.prepare',
+      {
+        workspaceId: source.workspace.id,
+        changeId: mergeTarget.id,
+        targetStream: selection.stream,
+        targetClient: selection.client
+      },
+      { timeoutMs: 180000 }
+    )
+
+    if (prepared.status === 'already_integrated') {
+      showToast('All revisions are already integrated.')
+      elements.mergeModal.hidden = true
+      await refreshHistory({ preserveSelection: false })
+      return
+    }
+    if (!prepared.pendingChangeId) {
+      throw new Error('Prepared merge did not return a pending changelist.')
+    }
+
+    elements.mergeConfirm.textContent = 'Submitting…'
+    const submitted = await orca.plugin.request(
+      'p4.merge.submit',
+      {
+        workspaceId: source.workspace.id,
+        changeId: mergeTarget.id,
+        targetStream: selection.stream,
+        targetClient: selection.client,
+        pendingChangeId: prepared.pendingChangeId
+      },
+      { timeoutMs: 180000 }
+    )
+
+    showToast('Merged CL ' + mergeTarget.id + ' to ' + selection.stream + ' as CL ' + submitted.submittedChangeId)
+    elements.mergeModal.hidden = true
+    mergeTarget = null
+    mergeTargets = null
+    mergePreviewResult = null
+    await refreshHistory({ preserveSelection: false })
+  } catch (error) {
+    showMergeError(errorText(error))
+  } finally {
+    mergeBusy = false
+    if (!elements.mergeModal.hidden) {
+      elements.mergeCancel.disabled = false
+      elements.mergePreviewButton.disabled = false
+      elements.mergeConfirm.textContent = 'Merge & Submit'
+      elements.mergeConfirm.disabled = mergePreviewResult?.status !== 'ready'
+    }
+  }
 }
 
 function activeWorkspaceSource() {
@@ -802,15 +1067,21 @@ function renderChanges() {
 
     const meta = document.createElement('div')
     meta.className = 'change-meta'
-    const date = document.createElement('span')
+    const metaLead = document.createElement('span')
     const dateText = change.date || (kind === 'pending' ? 'Pending' : 'Submitted')
-    date.textContent = kind === 'history' && change.user
-      ? `${change.user} \u00b7 ${dateText}`
-      : dateText
+    if (kind === 'history' && change.user) {
+      const author = document.createElement('span')
+      author.className = 'change-meta-author'
+      author.textContent = change.user
+      metaLead.append(author, ' \u00b7 ')
+    }
+    const date = document.createElement('span')
+    date.textContent = dateText
+    metaLead.append(date)
     const hint = document.createElement('span')
     hint.className = 'copy-hint'
     hint.textContent = '右键菜单'
-    meta.append(date, hint)
+    meta.append(metaLead, hint)
 
     row.append(title, description, meta)
     row.addEventListener('click', () => void chooseChange(change.id))
@@ -1126,7 +1397,7 @@ function renderDetail() {
     : 'DIFF · HISTORY'
   elements.detailHint.textContent = activeTab === 'pending'
     ? '点击 diff 文件标题展开/收起；右键 pending diff 可打开文件。'
-    : 'History 只读；右键历史行可复制 changelist number。'
+    : 'History 只读；右键历史行可复制 CL 号或 Merge 到其他分支。'
 
   appendDiff(diff)
 }
@@ -1392,6 +1663,11 @@ elements.contextSubmit.addEventListener('click', () => {
     openSubmitModal(target.change)
   }
 })
+elements.contextMerge.addEventListener('click', () => {
+  const target = contextTarget
+  hideContextMenu()
+  if (target?.kind === 'history') void openMergeModal(target.change)
+})
 elements.contextOpenFile.addEventListener('click', () => {
   const target = contextTarget
   hideContextMenu()
@@ -1428,6 +1704,22 @@ elements.getLatestModal.addEventListener('click', (event) => {
   if (event.target === elements.getLatestModal) closeGetLatestModal()
 })
 elements.submitCancel.addEventListener('click', closeSubmitModal)
+elements.mergeTargetStream.addEventListener('change', () => {
+  const target = mergeTargets?.targets.find((item) => item.stream === elements.mergeTargetStream.value)
+  elements.mergeTargetClient.value = target?.clients?.[0]?.client ?? ''
+  clearMergePreview()
+  updateMergeClientHint()
+})
+elements.mergeTargetClient.addEventListener('input', () => {
+  clearMergePreview()
+  updateMergeClientHint()
+})
+elements.mergeCancel.addEventListener('click', closeMergeModal)
+elements.mergePreviewButton.addEventListener('click', () => void previewSelectedMerge())
+elements.mergeConfirm.addEventListener('click', () => void commitSelectedMerge())
+elements.mergeModal.addEventListener('click', (event) => {
+  if (event.target === elements.mergeModal) closeMergeModal()
+})
 elements.submitModal.addEventListener('click', (event) => {
   if (event.target === elements.submitModal) closeSubmitModal()
 })
@@ -1445,6 +1737,7 @@ document.addEventListener('keydown', (event) => {
     hideGetLatestFinalConfirmation()
     return
   }
+  if (!elements.mergeModal.hidden) closeMergeModal()
   if (!elements.getLatestModal.hidden) closeGetLatestModal()
 })
 document.addEventListener('scroll', hideContextMenu, true)

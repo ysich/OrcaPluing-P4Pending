@@ -116,11 +116,90 @@ export type HistoryDiff = Omit<PendingDiff, 'files'> & {
   files: PendingFile[]
 }
 
+export type MergeClient = {
+  client: string
+  root: string
+}
+
+export type MergeTarget = {
+  stream: string
+  name: string
+  type: string
+  clients: MergeClient[]
+}
+
+export type MergeTargetsResult = {
+  sourceChangeId: string
+  sourceStream: string
+  description: string
+  sourceFiles: string[]
+  clients: MergeClient[]
+  targets: MergeTarget[]
+}
+
+export type MergePreviewResult = {
+  status: 'ready' | 'already_integrated'
+  sourceChangeId: string
+  sourceStream: string
+  targetStream: string
+  targetClient: string
+  description: string
+  sourceFiles: string[]
+  targetFiles: string[]
+  syncPreview: string
+  mergePreview: string
+}
+
+export type MergePrepareResult = {
+  status: 'prepared' | 'already_integrated'
+  sourceChangeId: string
+  pendingChangeId: string | null
+  targetStream: string
+  targetClient: string
+  description: string
+  files: string[]
+  merge: string
+  resolve: string
+  diff: string
+}
+
+export type MergeSubmitResult = {
+  status: 'submitted'
+  sourceChangeId: string
+  submittedChangeId: string
+  targetStream: string
+  targetClient: string
+  description: string
+  files: string[]
+  submit: string
+  verification: string
+}
+
 export type P4Service = {
   listWorkspaces(): Promise<WorkspaceListResult>
   listPending(input?: { workspaceId?: string }): Promise<PendingSnapshot>
   getDiff(input: { workspaceId: string; changeId: string }): Promise<PendingDiff>
   getFileDiff(input: { workspaceId: string; changeId: string; depotPath: string }): Promise<DiffSection>
+  listMergeTargets(input: { workspaceId: string; changeId: string }): Promise<MergeTargetsResult>
+  previewMerge(input: {
+    workspaceId: string
+    changeId: string
+    targetStream: string
+    targetClient: string
+  }): Promise<MergePreviewResult>
+  prepareMerge(input: {
+    workspaceId: string
+    changeId: string
+    targetStream: string
+    targetClient: string
+  }): Promise<MergePrepareResult>
+  submitMerge(input: {
+    workspaceId: string
+    changeId: string
+    targetStream: string
+    targetClient: string
+    pendingChangeId: string
+  }): Promise<MergeSubmitResult>
   listHistory(input?: { workspaceId?: string; limit?: number }): Promise<HistorySnapshot>
   getHistoryDiff(input: { workspaceId: string; changeId: string }): Promise<HistoryDiff>
   openFile(input: { workspaceId: string; depotPath: string }): Promise<{ opened: true }>
