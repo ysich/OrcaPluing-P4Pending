@@ -768,13 +768,8 @@ function renderSummary() {
   if (diff?.binaryFileCount > 0) {
     elements.diffBadges.append(createBadge(`${diff.binaryFileCount} 个二进制`, 'warning'))
   }
-  if (diff?.truncated) {
-    elements.diffBadges.append(
-      createBadge(
-        activeTab === 'pending' ? 'Diff \u6309\u9700\u52a0\u8f7d' : 'Diff \u5df2\u622a\u65ad',
-        'warning'
-      )
-    )
+  if (diff?.truncated && activeTab === 'history') {
+    elements.diffBadges.append(createBadge('Diff \u5df2\u622a\u65ad', 'warning'))
   }
 }
 
@@ -940,9 +935,7 @@ function diffSectionMetaText(section, state) {
     loadState = '\u52a0\u8f7d\u4e2d'
   } else if (state?.status === 'error') {
     loadState = '\u52a0\u8f7d\u5931\u8d25'
-  } else if (state?.status !== 'loaded' && section.truncated) {
-    loadState = '\u6309\u9700\u52a0\u8f7d'
-  } else if (effective.truncated) {
+  } else if (effective.truncated && activeTab === 'history') {
     loadState = 'truncated'
   }
 
