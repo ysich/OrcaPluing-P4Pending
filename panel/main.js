@@ -27,6 +27,8 @@ const elements = {
   contextMerge: document.getElementById('context-merge'),
   contextSubmit: document.getElementById('context-submit'),
   contextCopy: document.getElementById('context-copy'),
+  contextCopyLine: document.getElementById('context-copy-line'),
+  contextCopyLineNumber: document.getElementById('context-copy-line-number'),
   submitModal: document.getElementById('submit-modal'),
   submitForm: document.getElementById('submit-form'),
   submitCl: document.getElementById('submit-cl'),
@@ -103,6 +105,7 @@ let historyDiffRequestId = 0
 let toastTimer = null
 let copyTipTimer = null
 let contextTarget = null
+let selectedDiffLine = null
 let submitTarget = null
 let submitBusy = false
 let mergeTarget = null
@@ -239,6 +242,8 @@ function showContextMenu(change, event, row, kind) {
   elements.contextChangeLabel.textContent = `${changeLabel(change)} · ${suffix}`
   elements.contextOpenFile.hidden = true
   elements.contextCopy.hidden = false
+  elements.contextCopyLine.hidden = true
+  elements.contextCopyLineNumber.hidden = true
   elements.contextSubmit.hidden = kind !== 'pending'
   elements.contextSubmit.disabled =
     kind !== 'pending' || change.isDefault || change.files.length === 0
@@ -262,6 +267,8 @@ function showDiffContextMenu(section, event) {
   elements.contextSubmit.hidden = true
   elements.contextCopy.hidden = true
   elements.contextMerge.hidden = true
+  elements.contextCopyLine.hidden = true
+  elements.contextCopyLineNumber.hidden = true
   elements.contextOpenFile.hidden = false
   elements.contextOpenFile.disabled = !canOpen
   elements.contextOpenFile.title = canOpen
@@ -271,6 +278,50 @@ function showDiffContextMenu(section, event) {
       : '该文件没有可打开的本地路径'
   elements.contextMenu.hidden = false
   positionContextMenu(event)
+}
+
+function showDiffLineContextMenu(section, file, row, event) {
+  const lineNumber = row.dataset.diffLineNumber || ''
+  const lineContent = row.dataset.diffLineContent || ''
+  contextTarget = { kind: 'diff-line', section, file, row, lineNumber, lineContent }
+  elements.contextChangeLabel.textContent =
+    (section.displayPath || section.depotPath || 'Diff file') +
+    (lineNumber ? ' · L' + lineNumber : '')
+  elements.contextSubmit.hidden = true
+  elements.contextCopy.hidden = true
+  elements.contextMerge.hidden = true
+  elements.contextCopyLine.hidden = false
+  elements.contextCopyLineNumber.hidden = !lineNumber
+  elements.contextOpenFile.hidden = false
+  const canOpen =
+    activeTab === 'pending' &&
+    Boolean(file?.localPath) &&
+    !section.action.toLowerCase().includes('delete')
+  elements.contextOpenFile.disabled = !canOpen
+  elements.contextOpenFile.title = canOpen
+    ? '在 Orca 中打开当前工作区文件'
+    : activeTab === 'history'
+      ? 'History 只读，不能打开历史版本'
+      : '该文件没有可打开的本地路径'
+  elements.contextMenu.hidden = false
+  positionContextMenu(event)
+}
+
+async function copyDiffLineValue(target, mode, event) {
+  const value = mode === 'number' ? target.lineNumber : target.lineContent
+  if (mode === 'number' && !value) return
+  try {
+    await writeClipboard(value)
+    target.row.classList.add('copied')
+    window.setTimeout(() => target.row.classList.remove('copied'), 1500)
+    showCopyTip(
+      mode === 'number' ? '✓ 已复制行号 ' + value : '✓ 已复制行内容',
+      event.clientX,
+      event.clientY
+    )
+  } catch (error) {
+    showToast('复制失败：' + errorText(error))
+  }
 }
 
 function showSubmitError(message) {
@@ -1117,28 +1168,62 @@ function renderChanges() {
   }
 }
 
-function createDiffLine(line, kind) {
+function parseHunkRange(line) {
+  const match = line.match(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/)
+  if (!match) return null
+  return { oldLine: Number(match[1]), newLine: Number(match[3]) }
+}
+
+function diffLineCopyText(line) {
+  return line.startsWith('+') || line.startsWith('-') || line.startsWith(' ')
+    ? line.slice(1)
+    : line
+}
+
+function createDiffLine(item, kind) {
   const row = document.createElement('span')
-  row.className = `diff-line${kind ? ` ${kind}` : ''}`
-  row.textContent = line || ' '
+  row.className = 'diff-line' + (kind ? ' ' + kind : '')
+  const oldNumber = Number.isFinite(item.oldNumber) ? item.oldNumber : null
+  const newNumber = Number.isFinite(item.newNumber) ? item.newNumber : null
+  const lineNumber = newNumber ?? oldNumber
+
+  if (oldNumber !== null || newNumber !== null) {
+    row.classList.add('diff-line-with-numbers')
+    const oldCell = document.createElement('span')
+    oldCell.className = 'diff-line-number'
+    oldCell.textContent = oldNumber === null ? '' : String(oldNumber)
+    const newCell = document.createElement('span')
+    newCell.className = 'diff-line-number'
+    newCell.textContent = newNumber === null ? '' : String(newNumber)
+    const code = document.createElement('span')
+    code.className = 'diff-line-code'
+    code.textContent = item.text || ' '
+    row.append(oldCell, newCell, code)
+    row.dataset.diffOldLine = oldNumber === null ? '' : String(oldNumber)
+    row.dataset.diffNewLine = newNumber === null ? '' : String(newNumber)
+    row.dataset.diffLineNumber = lineNumber === null ? '' : String(lineNumber)
+    row.dataset.diffLineContent = diffLineCopyText(item.text || '')
+  } else {
+    row.textContent = item.text || ' '
+  }
   return row
 }
 
-function appendDiffLineBlock(container, lines, action) {
+function appendDiffLineBlock(container, items, action) {
   const normalizedAction = String(action || '').toLowerCase()
   const isWholeFileAdd = normalizedAction === 'add' || normalizedAction === 'move/add'
   const isWholeFileDelete = normalizedAction === 'delete' || normalizedAction === 'move/delete'
-  const hasRemovedLine = lines.some((line) => line.startsWith('-'))
-  const hasAddedLine = lines.some((line) => line.startsWith('+'))
+  const hasRemovedLine = items.some((item) => item.text.startsWith('-'))
+  const hasAddedLine = items.some((item) => item.text.startsWith('+'))
 
   if (!hasRemovedLine || !hasAddedLine || isWholeFileAdd || isWholeFileDelete) {
-    for (const line of lines) {
-      const kind = line.startsWith('+')
+    for (const item of items) {
+      const kind = item.text.startsWith('+')
         ? 'diff-add'
-        : line.startsWith('-')
+        : item.text.startsWith('-')
           ? 'diff-delete'
           : ''
-      container.append(createDiffLine(line, kind))
+      container.append(createDiffLine(item, kind))
     }
     return
   }
@@ -1150,11 +1235,11 @@ function appendDiffLineBlock(container, lines, action) {
   label.textContent = 'change'
   group.append(label)
 
-  for (const line of lines) {
-    const kind = line.startsWith('+')
+  for (const item of items) {
+    const kind = item.text.startsWith('+')
       ? 'diff-change diff-change-new'
       : 'diff-change diff-change-old'
-    group.append(createDiffLine(line, kind))
+    group.append(createDiffLine(item, kind))
   }
 
   container.append(group)
@@ -1165,6 +1250,8 @@ function appendDiffLines(container, text, action = '') {
   const fragment = document.createDocumentFragment()
   let pendingBlock = []
   let inHunk = false
+  let oldLine = null
+  let newLine = null
 
   const flushBlock = () => {
     if (pendingBlock.length === 0) return
@@ -1183,17 +1270,34 @@ function appendDiffLines(container, text, action = '') {
     if (line.startsWith('@@')) {
       flushBlock()
       inHunk = true
-      fragment.append(createDiffLine(line, 'diff-hunk'))
+      const range = parseHunkRange(line)
+      oldLine = range?.oldLine ?? null
+      newLine = range?.newLine ?? null
+      fragment.append(createDiffLine({ text: line }, 'diff-hunk'))
       continue
     }
 
-    if (line.startsWith('+') || line.startsWith('-')) {
-      pendingBlock.push(line)
+    if (inHunk && line.startsWith('+')) {
+      pendingBlock.push({ text: line, oldNumber: null, newNumber: newLine })
+      if (newLine !== null) newLine += 1
+      continue
+    }
+
+    if (inHunk && line.startsWith('-')) {
+      pendingBlock.push({ text: line, oldNumber: oldLine, newNumber: null })
+      if (oldLine !== null) oldLine += 1
+      continue
+    }
+
+    if (inHunk && line.startsWith(' ')) {
+      pendingBlock.push({ text: line, oldNumber: oldLine, newNumber: newLine })
+      if (oldLine !== null) oldLine += 1
+      if (newLine !== null) newLine += 1
       continue
     }
 
     flushBlock()
-    fragment.append(createDiffLine(line, ''))
+    fragment.append(createDiffLine({ text: line }, ''))
   }
 
   flushBlock()
@@ -1310,6 +1414,7 @@ async function loadPendingFileDiff(section, content, meta) {
 
 function appendDiff(diff) {
   elements.diff.replaceChildren()
+  selectedDiffLine = null
   if (!diff) {
     const empty = document.createElement('span')
     empty.className = 'diff-line diff-meta'
@@ -1364,6 +1469,24 @@ function appendDiff(diff) {
     const content = document.createElement('pre')
     content.className = 'diff-content'
     renderDiffSectionContent(content, section, state)
+    const file = activeDiff()?.files.find((item) => item.depotPath === section.depotPath) ?? null
+    const selectLine = (row) => {
+      selectedDiffLine?.classList.remove('diff-line-selected')
+      selectedDiffLine = row ?? null
+      selectedDiffLine?.classList.add('diff-line-selected')
+    }
+    content.addEventListener('click', (event) => {
+      const row = event.target.closest?.('.diff-line-with-numbers')
+      if (row) selectLine(row)
+    })
+    content.addEventListener('contextmenu', (event) => {
+      const row = event.target.closest?.('.diff-line-with-numbers')
+      if (!row) return
+      event.preventDefault()
+      event.stopPropagation()
+      selectLine(row)
+      showDiffLineContextMenu(section, file, row, event)
+    })
 
     if (activeTab === 'pending' && section.truncated && section.depotPath) {
       details.addEventListener('toggle', () => {
@@ -1679,6 +1802,16 @@ elements.contextCopy.addEventListener('click', (event) => {
   const target = contextTarget
   hideContextMenu()
   if (target) void copyClId(target.change.id, event, target.row)
+})
+elements.contextCopyLine.addEventListener('click', (event) => {
+  const target = contextTarget
+  hideContextMenu()
+  if (target?.kind === 'diff-line') void copyDiffLineValue(target, 'content', event)
+})
+elements.contextCopyLineNumber.addEventListener('click', (event) => {
+  const target = contextTarget
+  hideContextMenu()
+  if (target?.kind === 'diff-line') void copyDiffLineValue(target, 'number', event)
 })
 
 elements.submitForm.addEventListener('submit', (event) => {

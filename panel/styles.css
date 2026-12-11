@@ -484,6 +484,33 @@ html.dark .change-item.copied .copy-hint {
   overflow-wrap: anywhere;
 }
 
+.diff-line-with-numbers {
+  display: grid;
+  grid-template-columns: 3.2em 3.2em minmax(0, 1fr);
+  column-gap: 0;
+  padding: 0;
+}
+
+.diff-line-number {
+  padding: 0 5px;
+  color: var(--orca-muted-foreground);
+  font: 10px/1.55 var(--orca-font-mono), ui-monospace, monospace;
+  text-align: right;
+  user-select: none;
+}
+
+.diff-line-code {
+  min-width: 0;
+  padding-right: 9px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.diff-line-selected {
+  outline: 1px solid var(--orca-ring);
+  outline-offset: -1px;
+}
+
 .diff-add {
   color: #18753a;
   background: rgba(46, 160, 67, 0.1);
