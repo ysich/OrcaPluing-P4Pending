@@ -15,6 +15,16 @@ test('registers the list, diff, open-file and submit handlers', async () => {
     }),
     listPending: async () => pendingSnapshotFixture,
     getDiff: async ({ changeId }) => ({ ...pendingDiffFixture, changeId }),
+    getFileDiff: async ({ depotPath }) => ({
+      key: depotPath,
+      depotPath,
+      displayPath: depotPath,
+      action: 'edit',
+      fileType: 'text',
+      text: '@@ -1 +1 @@\n-old\n+new',
+      binary: false,
+      truncated: false
+    }),
     openFile: async ({ depotPath }) => {
       openedPath = depotPath
       return { opened: true }
@@ -93,6 +103,16 @@ test('registers the list, diff, open-file and submit handlers', async () => {
     (await worker.request('p4.pending.diff', { workspaceId: 'workspace-xgame', changeId: '3820172' }))
       .changeId,
     '3820172'
+  )
+  assert.equal(
+    (
+      await worker.request('p4.pending.fileDiff', {
+        workspaceId: 'workspace-xgame',
+        changeId: '3820172',
+        depotPath: '//paproj/trunk/Assets/Scripts/App/MainCity/Activity/Activity.SeasonTask.cs'
+      })
+    ).text,
+    '@@ -1 +1 @@\n-old\n+new'
   )
   assert.deepEqual(
     await worker.request('p4.file.open', {

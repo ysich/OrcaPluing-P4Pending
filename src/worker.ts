@@ -15,6 +15,7 @@ export function activateWith(orca: OrcaWorkerApi, service: P4Service): void {
   orca.panels.handle('p4.workspace.list', async () => service.listWorkspaces())
   orca.panels.handle('p4.pending.list', async (input) => service.listPending(input))
   orca.panels.handle('p4.pending.diff', async (input) => service.getDiff(input))
+  orca.panels.handle('p4.pending.fileDiff', async (input) => service.getFileDiff(input))
   orca.panels.handle('p4.file.open', async (input) => service.openFile(input))
   orca.panels.handle('p4.pending.submit', async (input) => service.submitChange(input))
   orca.panels.handle('p4.history.list', async (input) => service.listHistory(input))

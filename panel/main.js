@@ -69,6 +69,8 @@ let pendingError = null
 let pendingFilter = ''
 let pendingListRequestId = 0
 let pendingDiffRequestId = 0
+let pendingFileDiffStates = new Map()
+let pendingFileDiffVersion = 0
 
 let historySnapshot = null
 let historyDiff = null
@@ -100,6 +102,11 @@ function errorText(error) {
 function firstLine(value) {
   const line = String(value || '').split('\n').find((part) => part.trim())?.trim()
   return line || 'Changelist'
+}
+
+function resetPendingLazyDiffs() {
+  pendingFileDiffVersion += 1
+  pendingFileDiffStates = new Map()
 }
 
 function changeLabel(change) {
@@ -334,6 +341,7 @@ async function refreshWorkspaceOptions(preferredWorkspaceId = selectedWorkspaceI
 function clearWorkspaceData() {
   pendingListRequestId += 1
   pendingDiffRequestId += 1
+  resetPendingLazyDiffs()
   historyListRequestId += 1
   historyDiffRequestId += 1
   pendingSnapshot = null
@@ -560,6 +568,7 @@ async function runGetLatest() {
     pendingSnapshot = null
     pendingDiff = null
     pendingSelectedId = null
+    resetPendingLazyDiffs()
     historySnapshot = null
     historyDiff = null
     historySelectedId = null
@@ -609,6 +618,7 @@ async function revertSelectedAndSync(depotPaths) {
     pendingSnapshot = null
     pendingDiff = null
     pendingSelectedId = null
+    resetPendingLazyDiffs()
     historySnapshot = null
     historyDiff = null
     historySelectedId = null
@@ -758,7 +768,14 @@ function renderSummary() {
   if (diff?.binaryFileCount > 0) {
     elements.diffBadges.append(createBadge(`${diff.binaryFileCount} 个二进制`, 'warning'))
   }
-  if (diff?.truncated) elements.diffBadges.append(createBadge('Diff 已截断', 'warning'))
+  if (diff?.truncated) {
+    elements.diffBadges.append(
+      createBadge(
+        activeTab === 'pending' ? 'Diff \u6309\u9700\u52a0\u8f7d' : 'Diff \u5df2\u622a\u65ad',
+        'warning'
+      )
+    )
+  }
 }
 
 function renderChanges() {
@@ -912,12 +929,124 @@ function appendDiffLines(container, text, action = '') {
   container.append(fragment)
 }
 
+function diffSectionKey(section) {
+  return section?.depotPath || section?.key || section?.displayPath || ''
+}
+
+function diffSectionMetaText(section, state) {
+  const effective = state?.status === 'loaded' && state.section ? state.section : section
+  let loadState = ''
+  if (state?.status === 'loading') {
+    loadState = '\u52a0\u8f7d\u4e2d'
+  } else if (state?.status === 'error') {
+    loadState = '\u52a0\u8f7d\u5931\u8d25'
+  } else if (state?.status !== 'loaded' && section.truncated) {
+    loadState = '\u6309\u9700\u52a0\u8f7d'
+  } else if (effective.truncated) {
+    loadState = 'truncated'
+  }
+
+  return [
+    effective.action,
+    effective.fileType,
+    effective.binary ? 'binary' : '',
+    loadState
+  ].filter(Boolean).join(' \u00b7 ') || 'diff'
+}
+
+function updateDiffSectionMeta(meta, section, state) {
+  meta.textContent = diffSectionMetaText(section, state)
+}
+
+function renderDiffSectionContent(content, section, state) {
+  content.replaceChildren()
+
+  if (state?.status === 'loading') {
+    const message = document.createElement('span')
+    message.className = 'diff-line diff-meta'
+    message.textContent = '\u6b63\u5728\u52a0\u8f7d\u8be5\u6587\u4ef6 diff\u2026'
+    content.append(message)
+    return
+  }
+
+  if (state?.status === 'error') {
+    const message = document.createElement('span')
+    message.className = 'diff-line diff-meta'
+    message.textContent = `\u52a0\u8f7d\u5931\u8d25\uff1a${state.error}`
+    content.append(message)
+    return
+  }
+
+  const effective = state?.status === 'loaded' && state.section ? state.section : section
+  appendDiffLines(
+    content,
+    effective.text || 'No textual diff is available.',
+    effective.action
+  )
+}
+
+async function loadPendingFileDiff(section, content, meta) {
+  const source = pendingSnapshot
+  const changeId = pendingSelectedId
+  const key = diffSectionKey(section)
+  if (!source || !changeId || !key) return
+
+  const existing = pendingFileDiffStates.get(key)
+  if (existing?.status === 'loading' || existing?.status === 'loaded') return
+
+  const version = pendingFileDiffVersion
+  const loadingState = { status: 'loading' }
+  pendingFileDiffStates.set(key, loadingState)
+  updateDiffSectionMeta(meta, section, loadingState)
+  renderDiffSectionContent(content, section, loadingState)
+
+  try {
+    const answer = await orca.plugin.request(
+      'p4.pending.fileDiff',
+      {
+        workspaceId: source.workspace.id,
+        changeId,
+        depotPath: section.depotPath || key
+      },
+      { timeoutMs: 120000 }
+    )
+
+    if (
+      version !== pendingFileDiffVersion ||
+      activeTab !== 'pending' ||
+      pendingSelectedId !== changeId
+    ) {
+      return
+    }
+
+    const loadedState = { status: 'loaded', section: answer }
+    pendingFileDiffStates.set(key, loadedState)
+    updateDiffSectionMeta(meta, section, loadedState)
+    renderDiffSectionContent(content, section, loadedState)
+  } catch (error) {
+    if (
+      version !== pendingFileDiffVersion ||
+      activeTab !== 'pending' ||
+      pendingSelectedId !== changeId
+    ) {
+      return
+    }
+
+    const errorState = { status: 'error', error: errorText(error) }
+    pendingFileDiffStates.set(key, errorState)
+    updateDiffSectionMeta(meta, section, errorState)
+    renderDiffSectionContent(content, section, errorState)
+  }
+}
+
 function appendDiff(diff) {
   elements.diff.replaceChildren()
   if (!diff) {
     const empty = document.createElement('span')
     empty.className = 'diff-line diff-meta'
-    empty.textContent = activeDiffLoading() ? '正在加载 diff…' : '没有可显示的 diff。'
+    empty.textContent = activeDiffLoading()
+      ? '\u6b63\u5728\u52a0\u8f7d diff\u2026'
+      : '\u6ca1\u6709\u53ef\u663e\u793a\u7684 diff\u3002'
     elements.diff.append(empty)
     return
   }
@@ -927,6 +1056,7 @@ function appendDiff(diff) {
     : diff.text
       ? [{
           key: `${diff.changeId}-all`,
+          depotPath: '',
           displayPath: 'Diff',
           action: '',
           fileType: '',
@@ -939,7 +1069,7 @@ function appendDiff(diff) {
   if (sections.length === 0) {
     const empty = document.createElement('span')
     empty.className = 'diff-line diff-meta'
-    empty.textContent = '没有可显示的 diff。'
+    empty.textContent = '\u6ca1\u6709\u53ef\u663e\u793a\u7684 diff\u3002'
     elements.diff.append(empty)
     return
   }
@@ -947,6 +1077,8 @@ function appendDiff(diff) {
   sections.forEach((section) => {
     const details = document.createElement('details')
     details.className = 'diff-section'
+    const key = diffSectionKey(section)
+    const state = activeTab === 'pending' && key ? pendingFileDiffStates.get(key) ?? null : null
 
     const summary = document.createElement('summary')
     const copy = document.createElement('div')
@@ -956,18 +1088,23 @@ function appendDiff(diff) {
     title.textContent = section.displayPath || section.depotPath || 'Diff'
     const meta = document.createElement('div')
     meta.className = 'diff-file-meta'
-    meta.textContent = [
-      section.action,
-      section.fileType,
-      section.binary ? 'binary' : '',
-      section.truncated ? 'truncated' : ''
-    ].filter(Boolean).join(' · ') || 'diff'
+    updateDiffSectionMeta(meta, section, state)
     copy.append(title, meta)
     summary.append(copy)
 
     const content = document.createElement('pre')
     content.className = 'diff-content'
-    appendDiffLines(content, section.text || 'No textual diff is available.', section.action)
+    renderDiffSectionContent(content, section, state)
+
+    if (activeTab === 'pending' && section.truncated && section.depotPath) {
+      details.addEventListener('toggle', () => {
+        if (!details.open) return
+        const current = pendingFileDiffStates.get(key)
+        if (current?.status === 'loading' || current?.status === 'loaded') return
+        void loadPendingFileDiff(section, content, meta)
+      })
+    }
+
     details.addEventListener('contextmenu', (event) => {
       event.preventDefault()
       event.stopPropagation()
@@ -1054,6 +1191,7 @@ async function chooseChange(changeId) {
 
 async function loadPendingDiff(workspaceId, changeId) {
   const requestId = ++pendingDiffRequestId
+  resetPendingLazyDiffs()
   pendingSelectedId = changeId
   pendingDiff = null
   pendingDiffLoading = true
@@ -1109,6 +1247,7 @@ async function loadHistoryDiff(workspaceId, changeId) {
 async function refreshPending() {
   const requestId = ++pendingListRequestId
   pendingDiffRequestId += 1
+  resetPendingLazyDiffs()
   pendingLoading = true
   pendingDiffLoading = false
   pendingError = null

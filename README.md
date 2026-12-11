@@ -93,7 +93,7 @@ orca plugin open local.p4-pending --panel p4-pending
 - Local workspaces only. SSH and remote runtime workspaces are refused.
 - At most 100 pending changelists and 2,000 opened files are listed.
 - History pages 100 submitted changelists at a time and is capped at 500 per view.
-- Diff preview is capped at 80,000 characters; right-click a pending diff section to open the full file in Orca.
+- The initial changelist diff is capped at 80,000 characters; truncated pending files load individually when first expanded, with a separate 80,000-character cap per file.
 - P4 commands are executed without a shell, using explicit argument arrays.
 - Submit uses a temporary `P4EDITOR` that replaces only the Description block in P4's own submit spec, preserving the Files section. The description is passed through a base64 environment variable, avoiding command-line charset conversion.
 - The default changelist cannot be submitted by this flow because it has no numbered submit spec. Create a numbered changelist first.

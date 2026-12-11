@@ -120,6 +120,7 @@ export type P4Service = {
   listWorkspaces(): Promise<WorkspaceListResult>
   listPending(input?: { workspaceId?: string }): Promise<PendingSnapshot>
   getDiff(input: { workspaceId: string; changeId: string }): Promise<PendingDiff>
+  getFileDiff(input: { workspaceId: string; changeId: string; depotPath: string }): Promise<DiffSection>
   listHistory(input?: { workspaceId?: string; limit?: number }): Promise<HistorySnapshot>
   getHistoryDiff(input: { workspaceId: string; changeId: string }): Promise<HistoryDiff>
   openFile(input: { workspaceId: string; depotPath: string }): Promise<{ opened: true }>

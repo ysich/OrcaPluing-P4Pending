@@ -646,6 +646,34 @@ async function diffRegularFiles(
   return sections
 }
 
+export async function buildFileDiff(
+  runner: P4Runner,
+  cwd: string,
+  file: PendingFile
+): Promise<DiffSection> {
+  const action = file.action.toLowerCase()
+
+  if (action === 'add' || action === 'move/add') {
+    const preview = await previewAddedFile(file)
+    return makeDiffSection(file, preview.text, preview.binary)
+  }
+
+  if (action === 'delete' || action === 'move/delete') {
+    const preview = await previewDeletedFile(runner, cwd, file)
+    return makeDiffSection(file, preview.text, preview.binary)
+  }
+
+  const sections = await diffRegularFiles(runner, cwd, [file])
+  return (
+    sections[0] ??
+    makeDiffSection(
+      file,
+      `No textual diff: ${file.displayPath} (${file.action}, ${file.fileType})`,
+      file.isBinary
+    )
+  )
+}
+
 export async function buildUnifiedDiff(
   runner: P4Runner,
   cwd: string,
@@ -1030,6 +1058,31 @@ export class OrcaP4Service implements P4Service {
       files: change.files,
       ...diff
     }
+  }
+
+  async getFileDiff(input: {
+    workspaceId: string
+    changeId: string
+    depotPath: string
+  }): Promise<DiffSection> {
+    const workspace = await this.resolveWorkspace(input.workspaceId)
+    const snapshot = await this.scanWorkspace(workspace)
+    const change = snapshot.changes.find((item) => item.id === input.changeId)
+    if (!change) {
+      throw pluginError('invalid_params', `Pending changelist ${input.changeId} was not found.`)
+    }
+
+    const file = change.files.find((item) => item.depotPath === input.depotPath)
+    if (!file) {
+      throw pluginError(
+        'invalid_params',
+        `File ${input.depotPath} is no longer in pending changelist ${input.changeId}.`
+      )
+    }
+
+    const runner = await this.runner()
+    const section = await buildFileDiff(runner, workspace.path, file)
+    return limitDiffSections([section], MAX_DIFF_CHARS).sections[0]
   }
 
   async listHistory(input?: {

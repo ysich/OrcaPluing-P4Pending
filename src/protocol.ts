@@ -2,6 +2,7 @@ import type {
   GetLatestResult,
   HistoryDiff,
   HistorySnapshot,
+  DiffSection,
   PendingDiff,
   PendingSnapshot,
   RevertAndSyncResult,
@@ -33,6 +34,11 @@ declare module 'orca' {
     'p4.pending.diff': {
       input: { workspaceId: string; changeId: string }
       output: PendingDiff
+    }
+    /** Loads one pending file diff on demand after the changelist preview is truncated. */
+    'p4.pending.fileDiff': {
+      input: { workspaceId: string; changeId: string; depotPath: string }
+      output: DiffSection
     }
     /** Opens one pending file in the current Orca workspace. */
     'p4.file.open': {

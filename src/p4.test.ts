@@ -6,6 +6,7 @@ import { assert, test } from 'orca/testing'
 import {
   buildP4Environment,
   buildUnifiedDiff,
+  buildFileDiff,
   chooseSuggestedChange,
   isBinaryFileType,
   replaceSubmitDescription,
@@ -98,6 +99,33 @@ test('builds a unified diff for regular text changes', async () => {
   assert.equal(result.fileCount, 1)
   assert.equal(result.binaryFileCount, 0)
   assert.match(result.text, /\+new/)
+})
+
+test('builds one file diff on demand for lazy loading', async () => {
+  const file = {
+    depotPath: '//depot/Activity.SeasonTask.cs',
+    localPath: 'D:\\xgame_new\\Activity.SeasonTask.cs',
+    displayPath: 'Activity.SeasonTask.cs',
+    action: 'edit',
+    fileType: 'text',
+    isBinary: false
+  }
+
+  const runner: P4Runner = async (args) => {
+    assert.equal(args[0], 'diff')
+    assert.equal(args.includes(file.localPath), true)
+    return {
+      code: 0,
+      stdout: '--- //depot/Activity.SeasonTask.cs\n+++ D:\\xgame_new\\Activity.SeasonTask.cs\n@@ -1 +1 @@\n-old\n+new\n',
+      stderr: ''
+    }
+  }
+
+  const section = await buildFileDiff(runner, 'D:\\xgame_new', file)
+  assert.equal(section.depotPath, file.depotPath)
+  assert.equal(section.displayPath, file.displayPath)
+  assert.equal(section.truncated, false)
+  assert.match(section.text, /\+new/)
 })
 
 test('parses submitted changelist numbers', () => {
