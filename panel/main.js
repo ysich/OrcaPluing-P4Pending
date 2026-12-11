@@ -1555,7 +1555,37 @@ function appendDiff(diff) {
       )
       diffSelectionAnchor = row
     }
+    let dragAnchor = null
+    let dragSelecting = false
+    let suppressClick = false
+    content.addEventListener('mousedown', (event) => {
+      if (event.button !== 0 || event.shiftKey || event.ctrlKey || event.metaKey) return
+      const row = event.target.closest?.('.diff-line-with-numbers')
+      if (!row) return
+      dragAnchor = row
+      dragSelecting = false
+    })
+    content.addEventListener('mouseover', (event) => {
+      if (!dragAnchor || !(event.buttons & 1)) return
+      const row = event.target.closest?.('.diff-line-with-numbers')
+      if (!row) return
+      const rows = allRows()
+      const start = rows.indexOf(dragAnchor)
+      const end = rows.indexOf(row)
+      if (start < 0 || end < 0) return
+      setSelection(rows.slice(Math.min(start, end), Math.max(start, end) + 1))
+      dragSelecting = true
+      event.preventDefault()
+    })
+    content.addEventListener('mouseup', () => {
+      if (dragSelecting) {
+        suppressClick = true
+        window.setTimeout(() => { suppressClick = false }, 0)
+      }
+      dragAnchor = null
+    })
     content.addEventListener('click', (event) => {
+      if (suppressClick) return
       const row = event.target.closest?.('.diff-line-with-numbers')
       if (!row) return
       event.preventDefault()
@@ -1604,7 +1634,7 @@ function renderDetail() {
     ? `DIFF · ${changeLabel(selected)}`
     : 'DIFF · HISTORY'
   elements.detailHint.textContent = activeTab === 'pending'
-    ? '点击行选中；Shift+点击选范围，Ctrl/Cmd+点击多选；右键可复制内容或行号。'
+    ? '拖拽或 Shift+点击选范围，Ctrl/Cmd+点击多选；右键可复制内容或行号。'
     : 'History 只读；右键历史行可复制 CL 号或 Merge 到其他分支。'
 
   appendDiff(diff)
