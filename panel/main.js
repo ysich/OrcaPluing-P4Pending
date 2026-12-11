@@ -1560,6 +1560,7 @@ function appendDiff(diff) {
     let suppressClick = false
     content.addEventListener('mousedown', (event) => {
       if (event.button !== 0 || event.shiftKey || event.ctrlKey || event.metaKey) return
+      if (!event.target.closest?.('.diff-line-number')) return
       const row = event.target.closest?.('.diff-line-with-numbers')
       if (!row) return
       dragAnchor = row
@@ -1588,7 +1589,8 @@ function appendDiff(diff) {
       if (suppressClick) return
       const row = event.target.closest?.('.diff-line-with-numbers')
       if (!row) return
-      event.preventDefault()
+      if (window.getSelection()?.toString()) return
+      if (!event.target.closest?.('.diff-line-code')) event.preventDefault()
       if (event.shiftKey) selectRange(row)
       else if (event.ctrlKey || event.metaKey) toggleLine(row)
       else selectSingle(row)
@@ -1596,6 +1598,7 @@ function appendDiff(diff) {
     content.addEventListener('contextmenu', (event) => {
       const row = event.target.closest?.('.diff-line-with-numbers')
       if (!row) return
+      if (window.getSelection()?.toString() && event.target.closest?.('.diff-line-code')) return
       event.preventDefault()
       event.stopPropagation()
       if (!selectedDiffLines.includes(row)) selectSingle(row)
@@ -1613,6 +1616,7 @@ function appendDiff(diff) {
     }
 
     details.addEventListener('contextmenu', (event) => {
+      if (window.getSelection()?.toString()) return
       event.preventDefault()
       event.stopPropagation()
       showDiffContextMenu(section, event)
@@ -1634,7 +1638,7 @@ function renderDetail() {
     ? `DIFF · ${changeLabel(selected)}`
     : 'DIFF · HISTORY'
   elements.detailHint.textContent = activeTab === 'pending'
-    ? '拖拽或 Shift+点击选范围，Ctrl/Cmd+点击多选；右键可复制内容或行号。'
+    ? '拖动行号列或 Shift+点击选范围；代码区可拖选文本；右键可复制。'
     : 'History 只读；右键历史行可复制 CL 号或 Merge 到其他分支。'
 
   appendDiff(diff)

@@ -505,6 +505,8 @@ html.dark .change-item.copied .copy-hint {
   padding-right: 9px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  user-select: text;
+  cursor: text;
 }
 
 .diff-line-selected {
