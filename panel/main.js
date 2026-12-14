@@ -749,6 +749,7 @@ function hideGetLatestFinalConfirmation() {
   elements.getLatestFinalConfirm.hidden = true
   elements.getLatestFinalConfirmText.textContent = ''
   elements.getLatestFinalSubmit.disabled = false
+  elements.getLatestFinalSubmit.textContent = '确认放弃并更新'
   elements.getLatestFinalCancel.disabled = false
 }
 
@@ -762,9 +763,10 @@ function beginGetLatestRevert() {
 
   getLatestPendingRevertPaths = depotPaths
   elements.getLatestFinalConfirmText.textContent =
-    `将永久放弃 ${depotPaths.length} 个文件的本地修改，并强制更新到远端版本。此操作不可撤销。`
+    `将永久放弃 ${depotPaths.length} 个文件的本地修改，强制更新到远端版本，并自动完成其余文件的 Get Latest。此操作不可撤销。`
   elements.getLatestFinalConfirm.hidden = false
   elements.getLatestFinalSubmit.disabled = false
+  elements.getLatestFinalSubmit.textContent = '确认恢复并完成 Get Latest'
   elements.getLatestFinalCancel.disabled = false
   elements.getLatestFinalConfirm.scrollIntoView?.({ block: 'nearest' })
 }
@@ -779,8 +781,8 @@ function updateGetLatestSelection() {
   elements.getLatestSelectAll.indeterminate = selected > 0 && selected < boxes.length
   elements.getLatestRevert.disabled = getLatestBusy || selected === 0
   elements.getLatestRevert.textContent = selected > 0
-    ? `恢复选中并强制更新 (${selected})`
-    : '恢复选中并强制更新'
+    ? `恢复选中并完成 Get Latest (${selected})`
+    : '恢复选中并完成 Get Latest'
 }
 
 function renderGetLatestBlockedItems(items) {
@@ -836,7 +838,7 @@ function resetGetLatestPreview() {
   elements.getLatestSelectAll.indeterminate = false
   elements.getLatestSelectionCount.textContent = ''
   elements.getLatestRevert.disabled = true
-  elements.getLatestRevert.textContent = '恢复选中并强制更新'
+  elements.getLatestRevert.textContent = '恢复选中并完成 Get Latest'
 }
 
 function closeGetLatestModal() {
@@ -971,20 +973,30 @@ async function revertSelectedAndSync(depotPaths) {
   elements.getLatestCancel.disabled = true
   elements.getLatestFinalSubmit.disabled = true
   elements.getLatestFinalCancel.disabled = true
-  elements.getLatestRevert.textContent = '恢复中…'
+  elements.getLatestRevert.textContent = '恢复并更新中…'
   elements.getLatestError.hidden = true
 
+  let revertAnswer = null
   try {
-    const answer = await orca.plugin.request(
+    revertAnswer = await orca.plugin.request(
       'p4.getLatest.revert',
       { workspaceId: source.id, depotPaths },
       { timeoutMs: 120000 }
     )
+    const latestAnswer = await orca.plugin.request(
+      'p4.getLatest',
+      { workspaceId: source.id, dryRun: false },
+      { timeoutMs: 120000 }
+    )
+
     elements.getLatestModal.hidden = true
     getLatestSource = null
     resetGetLatestPreview()
+    const updatedCount = revertAnswer.syncedCount + latestAnswer.affectedCount
     showToast(
-      `已恢复 ${answer.revertedCount} 个，强制更新 ${answer.syncedCount} 个文件`
+      latestAnswer.blockedCount > 0
+        ? `Get Latest 完成：恢复 ${revertAnswer.revertedCount} 个，更新 ${updatedCount} 个，${latestAnswer.blockedCount} 个仍受阻`
+        : `Get Latest 完成：恢复 ${revertAnswer.revertedCount} 个，更新 ${updatedCount} 个文件`
     )
     pendingSnapshot = null
     pendingDiff = null
@@ -995,7 +1007,9 @@ async function revertSelectedAndSync(depotPaths) {
     historySelectedId = null
     await refreshActive()
   } catch (error) {
-    elements.getLatestError.textContent = errorText(error)
+    elements.getLatestError.textContent = revertAnswer
+      ? `已恢复 ${revertAnswer.revertedCount} 个文件，但完成剩余 Get Latest 失败：${errorText(error)}`
+      : errorText(error)
     elements.getLatestError.hidden = false
   } finally {
     getLatestBusy = false
