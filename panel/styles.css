@@ -220,6 +220,18 @@ input {
   gap: 4px;
 }
 
+.change-list.history-mode {
+  max-height: clamp(220px, 38vh, 360px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 3px;
+  margin: -3px;
+  border: 1px solid var(--orca-border);
+  border-radius: calc(var(--orca-radius) * 0.8);
+  background: var(--orca-card);
+  scrollbar-gutter: stable;
+}
+
 .load-more-button {
   width: 100%;
   padding: 7px 10px;

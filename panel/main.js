@@ -1104,6 +1104,7 @@ function renderTabs() {
   elements.tabHistory.classList.toggle('active', !pending)
   elements.tabPending.setAttribute('aria-selected', pending ? 'true' : 'false')
   elements.tabHistory.setAttribute('aria-selected', pending ? 'false' : 'true')
+  elements.changes.classList.toggle('history-mode', !pending)
   elements.filter.placeholder = pending
     ? '按 CL、描述或文件过滤'
     : '按 CL 或提交描述过滤'
@@ -1695,8 +1696,15 @@ async function chooseChange(changeId) {
   if (activeTab === 'pending') {
     if (changeId === pendingSelectedId && pendingDiff) return
     await loadPendingDiff(source.workspace.id, changeId)
-  } else if (changeId !== historySelectedId || !historyDiff) {
-    await loadHistoryDiff(source.workspace.id, changeId)
+  } else {
+    if (changeId !== historySelectedId || !historyDiff) {
+      await loadHistoryDiff(source.workspace.id, changeId)
+    }
+    if (activeTab === 'history' && historyDiff?.changeId === changeId) {
+      window.requestAnimationFrame(() => {
+        elements.diffDivider.scrollIntoView({ block: 'start', behavior: 'smooth' })
+      })
+    }
   }
 }
 

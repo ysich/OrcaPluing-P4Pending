@@ -12,6 +12,7 @@ Orca sidebar plugin for browsing Perforce pending changelists in the current wor
 - Detects `p4config.txt` or `.p4config` in the workspace tree and sets `P4CONFIG` when the process environment does not already define it.
 - Groups opened files by changelist, including the synthetic `default` changelist.
 - Provides Pending and History tabs; History initially loads 100 submitted CLs from all users affecting the current client view and supports loading 100 more at a time, up to 500.
+- Keeps the History list in a bounded scroll area and scrolls the selected changelist diff into view after clicking a row.
 - Auto-selects the changelist last viewed for this Orca workspace. On first use it prefers a non-empty default changelist, then the newest pending changelist.
 - Loads diffs grouped into collapsible per-file sections; all files start collapsed, and each section shows only P4 hunks and context lines.
 - Diff rows show old and new line numbers; drag the line-number gutter or Shift-click to select row ranges, and code text remains natively selectable for copying names or expressions. Right-click selected rows to copy their content or a file-qualified reference such as `ChatWindow.cs:149-152`.
