@@ -212,6 +212,10 @@ function parseOpenedDepotPaths(output: string): string[] {
     .filter(Boolean)
 }
 
+export function buildReopenToDefaultArgs(depotPaths: readonly string[]): string[] {
+  return ['reopen', '-c', 'default', ...depotPaths]
+}
+
 export function buildRevertArgs(changeId: string, depotPaths: readonly string[]): string[] {
   const normalized = changeId.trim().toLowerCase() === 'default'
     ? 'default'
@@ -1481,21 +1485,71 @@ export class OrcaP4Service implements P4Service {
     if (change.isDefault || change.id === 'default') {
       throw pluginError('invalid_params', 'The default changelist cannot be deleted.')
     }
-    if (change.files.length > 0) {
-      throw pluginError(
-        'action_failed',
-        `Changelist ${change.id} still has ${change.files.length} open files. Revert files first; Delete CL does not change workspace files.`
-      )
-    }
 
     const runner = await this.runner()
-    const args = ['change', '-d', change.id]
-    const result = await runner(args, { cwd: workspace.path, timeoutMs: 60000 })
-    if (result.code !== 0) throw commandFailure(args, result)
+    const output: string[] = []
+    const openedArgs = ['-F', '%depotFile%', 'opened', '-c', change.id]
+    const openedResult = await runner(openedArgs, {
+      cwd: workspace.path,
+      timeoutMs: 60000
+    })
+    const openedText = [openedResult.stdout, openedResult.stderr].filter(Boolean).join('\n')
+    const openedFiles = normalizeNewlines(openedResult.stdout)
+      .split('\n')
+      .map((line) => line.trim())
+      .filter((line) => line.startsWith('//'))
+    if (
+      openedResult.code !== 0 &&
+      openedFiles.length === 0 &&
+      !looksLikeNoOpenFiles(openedText)
+    ) {
+      throw commandFailure(['opened', '-c', change.id], openedResult)
+    }
+
+    let movedCount = 0
+    try {
+      for (let offset = 0; offset < openedFiles.length; offset += 50) {
+        const chunk = openedFiles.slice(offset, offset + 50)
+        const reopenArgs = buildReopenToDefaultArgs(chunk)
+        const reopen = await runner(reopenArgs, {
+          cwd: workspace.path,
+          timeoutMs: 60000
+        })
+        output.push(reopen.stdout, reopen.stderr)
+        if (reopen.code !== 0) throw commandFailure(['reopen', '-c', 'default'], reopen)
+        movedCount += chunk.length
+      }
+    } catch (error) {
+      if (movedCount > 0) {
+        throw pluginError(
+          'action_failed',
+          `Moved ${movedCount} files to the Default changelist before failure. CL ${change.id} was not deleted. ${error instanceof Error ? error.message : String(error)}`
+        )
+      }
+      throw error
+    }
+
+    const deleteArgs = ['change', '-d', change.id]
+    const deleted = await runner(deleteArgs, {
+      cwd: workspace.path,
+      timeoutMs: 60000
+    })
+    output.push(deleted.stdout, deleted.stderr)
+    if (deleted.code !== 0) {
+      if (movedCount > 0) {
+        throw pluginError(
+          'action_failed',
+          `Moved ${movedCount} files to the Default changelist, but deleting CL ${change.id} failed. ${(deleted.stderr || deleted.stdout).trim()}`
+        )
+      }
+      throw commandFailure(deleteArgs, deleted)
+    }
+
     return {
       workspaceId: workspace.id,
       changeId: change.id,
-      output: [result.stdout, result.stderr].filter((part) => part.trim()).join('\n').trim()
+      movedCount,
+      output: output.filter((part) => part.trim()).join('\n').trim()
     }
   }
 

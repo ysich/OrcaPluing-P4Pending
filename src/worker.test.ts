@@ -34,6 +34,7 @@ test('registers the list, diff, merge, open-file and submit handlers', async () 
     deleteChange: async ({ workspaceId, changeId }) => ({
       workspaceId,
       changeId,
+      movedCount: 2,
       output: 'Change ' + changeId + ' deleted.'
     }),
     listMergeTargets: async ({ changeId }) => ({

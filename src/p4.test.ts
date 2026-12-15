@@ -7,6 +7,7 @@ import {
   buildP4Environment,
   buildHistoryChangesArgs,
   buildRevertArgs,
+  buildReopenToDefaultArgs,
   buildUnifiedDiff,
   buildFileDiff,
   createExecP4Runner,
@@ -194,6 +195,16 @@ test('parses merge targets and tagged submitted changes', () => {
   ].join('\n')
   assert.equal(parseP4SpecField(spec, 'Client'), 'release-client')
   assert.equal(parseP4SpecBlock(spec, 'Description'), 'merge me\nsecond line')
+})
+
+test('builds reopen args that move open files to the default changelist', () => {
+  assert.deepEqual(buildReopenToDefaultArgs(['//depot/a.cs', '//depot/b.cs']), [
+    'reopen',
+    '-c',
+    'default',
+    '//depot/a.cs',
+    '//depot/b.cs'
+  ])
 })
 
 test('builds a safe revert command scoped to the selected changelist', () => {

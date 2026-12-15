@@ -65,6 +65,7 @@ const elements = {
   revertConfirm: document.getElementById('revert-confirm'),
   deleteModal: document.getElementById('delete-modal'),
   deleteCl: document.getElementById('delete-cl'),
+  deleteWarning: document.getElementById('delete-warning'),
   deleteDescription: document.getElementById('delete-description'),
   deleteError: document.getElementById('delete-error'),
   deleteCancel: document.getElementById('delete-cancel'),
@@ -276,14 +277,13 @@ function showContextMenu(change, event, row, kind) {
   elements.contextRevert.hidden = kind !== 'pending'
   elements.contextRevert.disabled = kind !== 'pending' || change.files.length === 0
   elements.contextDelete.hidden = kind !== 'pending'
-  elements.contextDelete.disabled =
-    kind !== 'pending' || change.isDefault || change.files.length > 0
+  elements.contextDelete.disabled = kind !== 'pending' || change.isDefault
   elements.contextDelete.title = kind !== 'pending'
     ? ''
     : change.isDefault
       ? 'The default changelist cannot be deleted'
       : change.files.length > 0
-        ? 'Revert this changelist before deleting it'
+        ? 'Move open files to Default and delete this CL'
         : 'Delete only the empty changelist record'
   elements.contextMenu.hidden = false
   positionContextMenu(event)
@@ -763,10 +763,13 @@ async function confirmRevertChange() {
 }
 
 function openDeleteModal(change) {
-  if (activeTab !== 'pending' || !change || change.isDefault || change.files.length > 0) return
+  if (activeTab !== 'pending' || !change || change.isDefault) return
   deleteTarget = change
   deleteBusy = false
-  elements.deleteCl.textContent = changeLabel(change)
+  elements.deleteCl.textContent = changeLabel(change) + ' · ' + change.files.length + ' files'
+  elements.deleteWarning.textContent = change.files.length > 0
+    ? 'This deletes the changelist record and moves its ' + change.files.length + ' open files to the Default changelist. Workspace file contents are not changed. This cannot be undone.'
+    : 'Only this empty pending changelist record is deleted. Workspace files are not changed. This cannot be undone.'
   elements.deleteDescription.textContent = change.description || ''
   elements.deleteError.textContent = ''
   elements.deleteError.hidden = true
@@ -792,14 +795,18 @@ async function confirmDeleteChange() {
   elements.deleteConfirm.textContent = 'Deleting...'
 
   try {
-    await orca.plugin.request(
+    const answer = await orca.plugin.request(
       'p4.pending.delete',
       { workspaceId: pendingSnapshot.workspace.id, changeId: target.id },
       { timeoutMs: 60000 }
     )
     elements.deleteModal.hidden = true
     deleteTarget = null
-    showToast('Deleted ' + changeLabel(target))
+    showToast(
+      answer.movedCount > 0
+        ? 'Deleted ' + changeLabel(target) + '; moved ' + answer.movedCount + ' files to Default'
+        : 'Deleted ' + changeLabel(target)
+    )
     pendingSnapshot = null
     pendingDiff = null
     pendingSelectedId = null

@@ -70,6 +70,7 @@ export type PendingSubmitResult = {
 export type DeleteChangeResult = {
   workspaceId: string
   changeId: string
+  movedCount: number
   output: string
 }
 
