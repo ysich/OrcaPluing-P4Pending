@@ -25,6 +25,7 @@ const elements = {
   contextMenu: document.getElementById('context-menu'),
   contextChangeLabel: document.getElementById('context-change-label'),
   contextMerge: document.getElementById('context-merge'),
+  contextRevert: document.getElementById('context-revert'),
   contextSubmit: document.getElementById('context-submit'),
   contextCopy: document.getElementById('context-copy'),
   contextCopyLine: document.getElementById('context-copy-line'),
@@ -53,6 +54,14 @@ const elements = {
   mergeCancel: document.getElementById('merge-cancel'),
   mergePreviewButton: document.getElementById('merge-preview-button'),
   mergeConfirm: document.getElementById('merge-confirm'),
+  revertModal: document.getElementById('revert-modal'),
+  revertCl: document.getElementById('revert-cl'),
+  revertFileCount: document.getElementById('revert-file-count'),
+  revertDescription: document.getElementById('revert-description'),
+  revertFileList: document.getElementById('revert-file-list'),
+  revertError: document.getElementById('revert-error'),
+  revertCancel: document.getElementById('revert-cancel'),
+  revertConfirm: document.getElementById('revert-confirm'),
   getLatestModal: document.getElementById('get-latest-modal'),
   getLatestWorkspace: document.getElementById('get-latest-workspace'),
   getLatestSummary: document.getElementById('get-latest-summary'),
@@ -113,6 +122,8 @@ let mergeTarget = null
 let mergeTargets = null
 let mergePreviewResult = null
 let mergeBusy = false
+let revertTarget = null
+let revertBusy = false
 let getLatestBusy = false
 let getLatestSource = null
 let getLatestBlockedItems = []
@@ -253,6 +264,8 @@ function showContextMenu(change, event, row, kind) {
     : '编辑描述并提交该 changelist'
   elements.contextMerge.hidden = kind !== 'history'
   elements.contextMerge.disabled = kind !== 'history'
+  elements.contextRevert.hidden = kind !== 'pending'
+  elements.contextRevert.disabled = kind !== 'pending' || change.files.length === 0
   elements.contextMenu.hidden = false
   positionContextMenu(event)
 }
@@ -268,6 +281,7 @@ function showDiffContextMenu(section, event) {
   elements.contextSubmit.hidden = true
   elements.contextCopy.hidden = true
   elements.contextMerge.hidden = true
+  elements.contextRevert.hidden = true
   elements.contextCopyLine.hidden = true
   elements.contextCopyLineNumber.hidden = true
   elements.contextOpenFile.hidden = false
@@ -341,6 +355,7 @@ function showDiffLineContextMenu(section, file, rows, row, event) {
   elements.contextSubmit.hidden = true
   elements.contextCopy.hidden = true
   elements.contextMerge.hidden = true
+  elements.contextRevert.hidden = true
   elements.contextCopyLine.hidden = false
   elements.contextCopyLineNumber.hidden = !diffLineNumbers(rows)
   elements.contextOpenFile.hidden = false
@@ -648,6 +663,80 @@ async function commitSelectedMerge() {
       elements.mergePreviewButton.disabled = false
       elements.mergeConfirm.textContent = 'Merge & Submit'
       elements.mergeConfirm.disabled = mergePreviewResult?.status !== 'ready'
+    }
+  }
+}
+
+function openRevertModal(change) {
+  if (activeTab !== 'pending' || !change || change.files.length === 0) return
+  revertTarget = change
+  revertBusy = false
+  elements.revertCl.textContent = changeLabel(change)
+  elements.revertFileCount.textContent = String(change.files.length) + ' files'
+  elements.revertDescription.textContent = change.description || ''
+  elements.revertFileList.replaceChildren()
+  const previewFiles = change.files.slice(0, 100)
+  for (const file of previewFiles) {
+    const row = document.createElement('div')
+    row.className = 'merge-file-row'
+    row.textContent = file.displayPath || file.depotPath
+    elements.revertFileList.append(row)
+  }
+  if (change.files.length > previewFiles.length) {
+    const more = document.createElement('div')
+    more.className = 'merge-file-row'
+    more.textContent = '... and ' + String(change.files.length - previewFiles.length) + ' more files'
+    elements.revertFileList.append(more)
+  }
+  elements.revertError.textContent = ''
+  elements.revertError.hidden = true
+  elements.revertCancel.disabled = false
+  elements.revertConfirm.disabled = false
+  elements.revertConfirm.textContent = 'Confirm Revert (' + String(change.files.length) + ')'
+  elements.revertModal.hidden = false
+}
+
+function closeRevertModal() {
+  if (revertBusy) return
+  elements.revertModal.hidden = true
+  revertTarget = null
+}
+
+async function confirmRevertChange() {
+  if (revertBusy || !revertTarget || !pendingSnapshot?.workspace?.id) return
+  const target = revertTarget
+  revertBusy = true
+  elements.revertError.hidden = true
+  elements.revertCancel.disabled = true
+  elements.revertConfirm.disabled = true
+  elements.revertConfirm.textContent = 'Reverting...'
+
+  try {
+    const answer = await orca.plugin.request(
+      'p4.pending.revert',
+      { workspaceId: pendingSnapshot.workspace.id, changeId: target.id },
+      { timeoutMs: 120000 }
+    )
+    elements.revertModal.hidden = true
+    revertTarget = null
+    showToast('Reverted ' + String(answer.revertedCount) + ' files from ' + changeLabel(target))
+    pendingSnapshot = null
+    pendingDiff = null
+    pendingSelectedId = null
+    resetPendingLazyDiffs()
+    historySnapshot = null
+    historyDiff = null
+    historySelectedId = null
+    await refreshActive()
+  } catch (error) {
+    elements.revertError.textContent = errorText(error)
+    elements.revertError.hidden = false
+  } finally {
+    revertBusy = false
+    if (!elements.revertModal.hidden) {
+      elements.revertCancel.disabled = false
+      elements.revertConfirm.disabled = false
+      elements.revertConfirm.textContent = 'Confirm Revert'
     }
   }
 }
@@ -1932,6 +2021,13 @@ elements.contextMerge.addEventListener('click', () => {
   hideContextMenu()
   if (target?.kind === 'history') void openMergeModal(target.change)
 })
+elements.contextRevert.addEventListener('click', () => {
+  const target = contextTarget
+  hideContextMenu()
+  if (target?.kind === 'pending' && !elements.contextRevert.disabled) {
+    openRevertModal(target.change)
+  }
+})
 elements.contextOpenFile.addEventListener('click', () => {
   const target = contextTarget
   hideContextMenu()
@@ -1994,6 +2090,11 @@ elements.mergeConfirm.addEventListener('click', () => void commitSelectedMerge()
 elements.mergeModal.addEventListener('click', (event) => {
   if (event.target === elements.mergeModal) closeMergeModal()
 })
+elements.revertCancel.addEventListener('click', closeRevertModal)
+elements.revertConfirm.addEventListener('click', () => void confirmRevertChange())
+elements.revertModal.addEventListener('click', (event) => {
+  if (event.target === elements.revertModal) closeRevertModal()
+})
 elements.submitModal.addEventListener('click', (event) => {
   if (event.target === elements.submitModal) closeSubmitModal()
 })
@@ -2011,6 +2112,7 @@ document.addEventListener('keydown', (event) => {
     hideGetLatestFinalConfirmation()
     return
   }
+  if (!elements.revertModal.hidden) closeRevertModal()
   if (!elements.mergeModal.hidden) closeMergeModal()
   if (!elements.getLatestModal.hidden) closeGetLatestModal()
 })

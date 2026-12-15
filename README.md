@@ -19,7 +19,7 @@ Orca sidebar plugin for browsing Perforce pending changelists in the current wor
 - Uses a compact CL title and a larger pending description for faster scanning.
 - Get Latest previews `p4 sync -s -n`, then runs `p4 sync -s` only after confirmation; local modifications are never force-overwritten.
 - Get Latest lists blocked local modifications with checkboxes, all selected by default. After confirmation, restoring selected files runs `p4 revert` + `p4 sync -f` and then automatically completes the remaining safe `p4 sync -s`; the restore is irreversible.
-- Right-click any pending row to open an actions menu: `Submit?` or `Copy changelist number`.
+- Right-click any pending row to open an actions menu: `Submit?`, `Revert changes...`, or `Copy changelist number`. Reverting a changelist discards its open files and deletes newly added files from the workspace after confirmation.
 - Right-click any submitted History row to preview and merge its exact CL into a direct child stream; the target client must be dedicated to that stream and clean.
 - Submit opens an editable, prefilled description and requires explicit confirmation before committing the whole changelist.
 - Right-click a pending diff section and choose `Open file` to open that file in Orca.

@@ -25,6 +25,12 @@ test('registers the list, diff, merge, open-file and submit handlers', async () 
       binary: false,
       truncated: false
     }),
+    revertChange: async ({ workspaceId, changeId }) => ({
+      workspaceId,
+      changeId,
+      revertedCount: 1,
+      output: 'reverted'
+    }),
     listMergeTargets: async ({ changeId }) => ({
       sourceChangeId: changeId,
       sourceStream: '//paproj/trunk',
@@ -156,6 +162,15 @@ test('registers the list, diff, merge, open-file and submit handlers', async () 
       })
     ).text,
     '@@ -1 +1 @@\n-old\n+new'
+  )
+  assert.equal(
+    (
+      await worker.request('p4.pending.revert', {
+        workspaceId: 'workspace-xgame',
+        changeId: '3820172'
+      })
+    ).revertedCount,
+    1
   )
   assert.equal(
     (

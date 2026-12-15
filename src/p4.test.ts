@@ -6,6 +6,7 @@ import { assert, test } from 'orca/testing'
 import {
   buildP4Environment,
   buildHistoryChangesArgs,
+  buildRevertArgs,
   buildUnifiedDiff,
   buildFileDiff,
   createExecP4Runner,
@@ -193,6 +194,20 @@ test('parses merge targets and tagged submitted changes', () => {
   ].join('\n')
   assert.equal(parseP4SpecField(spec, 'Client'), 'release-client')
   assert.equal(parseP4SpecBlock(spec, 'Description'), 'merge me\nsecond line')
+})
+
+test('builds a safe revert command scoped to the selected changelist', () => {
+  assert.deepEqual(
+    buildRevertArgs('change 3821073', ['//depot/a.cs', '//depot/b.cs']),
+    ['revert', '-w', '-c', '3821073', '//depot/a.cs', '//depot/b.cs']
+  )
+  assert.deepEqual(buildRevertArgs('default', ['//depot/a.cs']), [
+    'revert',
+    '-w',
+    '-c',
+    'default',
+    '//depot/a.cs'
+  ])
 })
 
 test('lists history from all users in the current client view', () => {

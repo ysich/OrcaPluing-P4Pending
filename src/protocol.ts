@@ -10,6 +10,7 @@ import type {
   PendingDiff,
   PendingSnapshot,
   RevertAndSyncResult,
+  RevertChangeResult,
   WorkspaceListResult
 } from './types'
 
@@ -69,6 +70,11 @@ declare module 'orca' {
         pendingChangeId: string
       }
       output: MergeSubmitResult
+    }
+    /** Reverts every opened file in one pending changelist. */
+    'p4.pending.revert': {
+      input: { workspaceId: string; changeId: string }
+      output: RevertChangeResult
     }
     /** Opens one pending file in the current Orca workspace. */
     'p4.file.open': {

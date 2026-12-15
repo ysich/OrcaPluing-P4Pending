@@ -20,6 +20,7 @@ export function activateWith(orca: OrcaWorkerApi, service: P4Service): void {
   orca.panels.handle('p4.merge.preview', async (input) => service.previewMerge(input))
   orca.panels.handle('p4.merge.prepare', async (input) => service.prepareMerge(input))
   orca.panels.handle('p4.merge.submit', async (input) => service.submitMerge(input))
+  orca.panels.handle('p4.pending.revert', async (input) => service.revertChange(input))
   orca.panels.handle('p4.file.open', async (input) => service.openFile(input))
   orca.panels.handle('p4.pending.submit', async (input) => service.submitChange(input))
   orca.panels.handle('p4.history.list', async (input) => service.listHistory(input))

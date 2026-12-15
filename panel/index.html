@@ -68,6 +68,7 @@
         <span class="context-menu-hint">编辑提交描述</span>
       </button>
       <button id="context-merge" class="context-menu-item" type="button" role="menuitem" hidden>Merge to branch...</button>
+      <button id="context-revert" class="context-menu-item" type="button" role="menuitem" hidden>Revert changes...</button>
       <button id="context-open-file" class="context-menu-item" type="button" role="menuitem" hidden>打开文件</button>
       <button id="context-copy" class="context-menu-item" type="button" role="menuitem">
         <span>&#x590D;&#x5236; changelist number</span>
@@ -165,6 +166,24 @@
           <button id="merge-cancel" class="modal-button" type="button">Cancel</button>
           <button id="merge-preview-button" class="modal-button" type="button">Preview merge</button>
           <button id="merge-confirm" class="modal-button danger" type="button" disabled>Merge &amp; Submit</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="revert-modal" class="modal-backdrop" hidden>
+      <div class="modal revert-dialog" role="dialog" aria-modal="true" aria-labelledby="revert-title">
+        <div id="revert-title" class="modal-title">Revert changelist</div>
+        <div class="modal-meta">
+          <span id="revert-cl" class="badge accent"></span>
+          <span id="revert-file-count" class="badge"></span>
+        </div>
+        <div class="modal-warning">This permanently discards all local changes in this changelist. Added files are deleted from the workspace. This cannot be undone.</div>
+        <div id="revert-description" class="merge-description"></div>
+        <div id="revert-file-list" class="merge-file-list"></div>
+        <div id="revert-error" class="callout danger" role="alert" hidden></div>
+        <div class="modal-actions">
+          <button id="revert-cancel" class="modal-button" type="button">Cancel</button>
+          <button id="revert-confirm" class="modal-button danger" type="button">Confirm Revert</button>
         </div>
       </div>
     </div>

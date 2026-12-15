@@ -67,6 +67,13 @@ export type PendingSubmitResult = {
   output: string
 }
 
+export type RevertChangeResult = {
+  workspaceId: string
+  changeId: string
+  revertedCount: number
+  output: string
+}
+
 export type GetLatestItem = {
   depotPath: string
   localPath: string
@@ -180,6 +187,7 @@ export type P4Service = {
   listPending(input?: { workspaceId?: string }): Promise<PendingSnapshot>
   getDiff(input: { workspaceId: string; changeId: string }): Promise<PendingDiff>
   getFileDiff(input: { workspaceId: string; changeId: string; depotPath: string }): Promise<DiffSection>
+  revertChange(input: { workspaceId: string; changeId: string }): Promise<RevertChangeResult>
   listMergeTargets(input: { workspaceId: string; changeId: string }): Promise<MergeTargetsResult>
   previewMerge(input: {
     workspaceId: string

@@ -24,6 +24,7 @@ import type {
   PendingSnapshot,
   PendingSubmitResult,
   RevertAndSyncResult,
+  RevertChangeResult,
   WorkspaceListResult
 } from './types'
 
@@ -208,6 +209,13 @@ function parseOpenedDepotPaths(output: string): string[] {
     .split('\n')
     .map((line) => line.match(/^(\/\/.+?)#\d+\s+-/)?.[1] ?? '')
     .filter(Boolean)
+}
+
+export function buildRevertArgs(changeId: string, depotPaths: readonly string[]): string[] {
+  const normalized = changeId.trim().toLowerCase() === 'default'
+    ? 'default'
+    : changeId.trim().replace(/^change\s+/i, '')
+  return ['revert', '-w', '-c', normalized, ...depotPaths]
 }
 
 export function buildHistoryChangesArgs(limit: number): string[] {
@@ -1457,6 +1465,56 @@ export class OrcaP4Service implements P4Service {
     const runner = await this.runner()
     const section = await buildFileDiff(runner, workspace.path, file)
     return limitDiffSections([section], MAX_DIFF_CHARS).sections[0]
+  }
+
+  async revertChange(input: {
+    workspaceId: string
+    changeId: string
+  }): Promise<RevertChangeResult> {
+    const workspace = await this.resolveWorkspace(input.workspaceId)
+    const snapshot = await this.scanWorkspace(workspace)
+    const change = snapshot.changes.find((item) => item.id === input.changeId)
+    if (!change) {
+      throw pluginError('invalid_params', `Pending changelist ${input.changeId} was not found.`)
+    }
+    const depotPaths = [...new Set(change.files.map((file) => file.depotPath))]
+    if (depotPaths.length === 0) {
+      throw pluginError('action_failed', `Pending changelist ${input.changeId} has no open files.`)
+    }
+
+    const runner = await this.runner()
+    const output: string[] = []
+    let revertedCount = 0
+    try {
+      for (let offset = 0; offset < depotPaths.length; offset += 50) {
+        const chunk = depotPaths.slice(offset, offset + 50)
+        const args = buildRevertArgs(change.id, chunk)
+        const result = await runner(args, {
+          cwd: workspace.path,
+          timeoutMs: 60000
+        })
+        output.push(result.stdout, result.stderr)
+        if (result.code !== 0) throw commandFailure(args.slice(0, 4), result)
+        revertedCount += normalizeNewlines(result.stdout)
+          .split('\n')
+          .filter((line) => /^\/\/.+#\d+\s+-\s+/.test(line.trim())).length
+      }
+    } catch (error) {
+      if (revertedCount > 0) {
+        throw pluginError(
+          'action_failed',
+          `Reverted ${revertedCount} files before failure: ${error instanceof Error ? error.message : String(error)}`
+        )
+      }
+      throw error
+    }
+
+    return {
+      workspaceId: workspace.id,
+      changeId: change.id,
+      revertedCount,
+      output: output.filter((part) => part.trim()).join('\n').trim()
+    }
   }
 
   async listMergeTargets(input: {
