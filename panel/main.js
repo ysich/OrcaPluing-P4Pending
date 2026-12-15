@@ -31,6 +31,7 @@ const elements = {
   contextCopy: document.getElementById('context-copy'),
   contextCopyLine: document.getElementById('context-copy-line'),
   contextCopyLineNumber: document.getElementById('context-copy-line-number'),
+  contextCopyFilePath: document.getElementById('context-copy-file-path'),
   submitModal: document.getElementById('submit-modal'),
   submitForm: document.getElementById('submit-form'),
   submitCl: document.getElementById('submit-cl'),
@@ -266,6 +267,7 @@ function showContextMenu(change, event, row, kind) {
   elements.contextCopy.hidden = false
   elements.contextCopyLine.hidden = true
   elements.contextCopyLineNumber.hidden = true
+  elements.contextCopyFilePath.hidden = true
   elements.contextSubmit.hidden = kind !== 'pending'
   elements.contextSubmit.disabled =
     kind !== 'pending' || change.isDefault || change.files.length === 0
@@ -289,13 +291,18 @@ function showContextMenu(change, event, row, kind) {
   positionContextMenu(event)
 }
 
+function diffCopyFilePath(section, file) {
+  return file?.localPath || section.depotPath || section.displayPath || ''
+}
+
 function showDiffContextMenu(section, event) {
   const file = activeDiff()?.files.find((item) => item.depotPath === section.depotPath)
+  const copyFilePath = diffCopyFilePath(section, file)
   const canOpen =
     activeTab === 'pending' &&
     Boolean(file?.localPath) &&
     !section.action.toLowerCase().includes('delete')
-  contextTarget = { kind: 'diff', section, file }
+  contextTarget = { kind: 'diff', section, file, copyFilePath }
   elements.contextChangeLabel.textContent = section.displayPath || section.depotPath || 'Diff file'
   elements.contextSubmit.hidden = true
   elements.contextCopy.hidden = true
@@ -304,6 +311,7 @@ function showDiffContextMenu(section, event) {
   elements.contextCopyLine.hidden = true
   elements.contextDelete.hidden = true
   elements.contextCopyLineNumber.hidden = true
+  elements.contextCopyFilePath.hidden = !copyFilePath
   elements.contextOpenFile.hidden = false
   elements.contextOpenFile.disabled = !canOpen
   elements.contextOpenFile.title = canOpen
@@ -363,13 +371,15 @@ function clearDiffLineSelection() {
 
 function showDiffLineContextMenu(section, file, rows, row, event) {
   const reference = formatDiffLineReference(section, rows)
+  const copyFilePath = diffCopyFilePath(section, file)
   contextTarget = {
     kind: 'diff-line',
     section,
     file,
     row,
     rows,
-    lineNumber: reference
+    lineNumber: reference,
+    copyFilePath
   }
   elements.contextChangeLabel.textContent = reference
   elements.contextSubmit.hidden = true
@@ -379,6 +389,7 @@ function showDiffLineContextMenu(section, file, rows, row, event) {
   elements.contextCopyLine.hidden = false
   elements.contextDelete.hidden = true
   elements.contextCopyLineNumber.hidden = !diffLineNumbers(rows)
+  elements.contextCopyFilePath.hidden = !copyFilePath
   elements.contextOpenFile.hidden = false
   const canOpen =
     activeTab === 'pending' &&
@@ -392,6 +403,16 @@ function showDiffLineContextMenu(section, file, rows, row, event) {
       : '该文件没有可打开的本地路径'
   elements.contextMenu.hidden = false
   positionContextMenu(event)
+}
+
+async function copyDiffFilePath(target, event) {
+  if (!target.copyFilePath) return
+  try {
+    await writeClipboard(target.copyFilePath)
+    showCopyTip('✓ 已复制文件路径', event.clientX, event.clientY)
+  } catch (error) {
+    showToast('复制失败：' + errorText(error))
+  }
 }
 
 async function copyDiffLineValue(target, mode, event) {
@@ -2152,7 +2173,7 @@ elements.contextDelete.addEventListener('click', () => {
 elements.contextOpenFile.addEventListener('click', () => {
   const target = contextTarget
   hideContextMenu()
-  if (target?.kind === 'diff' && target.file && !elements.contextOpenFile.disabled) {
+  if ((target?.kind === 'diff' || target?.kind === 'diff-line') && target.file && !elements.contextOpenFile.disabled) {
     void openFile(target.file.depotPath)
   }
 })
@@ -2170,6 +2191,13 @@ elements.contextCopyLineNumber.addEventListener('click', (event) => {
   const target = contextTarget
   hideContextMenu()
   if (target?.kind === 'diff-line') void copyDiffLineValue(target, 'number', event)
+})
+elements.contextCopyFilePath.addEventListener('click', (event) => {
+  const target = contextTarget
+  hideContextMenu()
+  if (target?.kind === 'diff' || target?.kind === 'diff-line') {
+    void copyDiffFilePath(target, event)
+  }
 })
 
 elements.submitForm.addEventListener('submit', (event) => {
