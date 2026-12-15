@@ -69,7 +69,7 @@
       </button>
       <button id="context-merge" class="context-menu-item" type="button" role="menuitem" hidden>Merge to branch...</button>
       <button id="context-revert" class="context-menu-item" type="button" role="menuitem" hidden>Revert changes...</button>
-      <button id="context-delete" class="context-menu-item" type="button" role="menuitem" hidden>Delete CL...</button>
+      <button id="context-delete" class="context-menu-item" type="button" role="menuitem" hidden>删除 CL...</button>
       <button id="context-open-file" class="context-menu-item" type="button" role="menuitem" hidden>打开文件</button>
       <button id="context-copy" class="context-menu-item" type="button" role="menuitem">
         <span>&#x590D;&#x5236; changelist number</span>
@@ -191,16 +191,16 @@
 
     <div id="delete-modal" class="modal-backdrop" hidden>
       <div class="modal delete-dialog" role="dialog" aria-modal="true" aria-labelledby="delete-title">
-        <div id="delete-title" class="modal-title">Delete changelist</div>
+        <div id="delete-title" class="modal-title">删除 CL</div>
         <div class="modal-meta">
           <span id="delete-cl" class="badge accent"></span>
         </div>
-        <div id="delete-warning" class="modal-warning">Deleting a changelist moves its open files to the Default changelist without changing file contents. This cannot be undone.</div>
+        <div id="delete-warning" class="modal-warning">删除 CL 时会把其中的打开文件移到 Default changelist，不会改变文件内容。此操作不可撤销。</div>
         <div id="delete-description" class="merge-description"></div>
         <div id="delete-error" class="callout danger" role="alert" hidden></div>
         <div class="modal-actions">
-          <button id="delete-cancel" class="modal-button" type="button">Cancel</button>
-          <button id="delete-confirm" class="modal-button danger" type="button">Delete CL</button>
+          <button id="delete-cancel" class="modal-button" type="button">取消</button>
+          <button id="delete-confirm" class="modal-button danger" type="button">确认删除 CL</button>
         </div>
       </div>
     </div>
