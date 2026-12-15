@@ -281,10 +281,10 @@ function showContextMenu(change, event, row, kind) {
   elements.contextDelete.title = kind !== 'pending'
     ? ''
     : change.isDefault
-      ? 'Default CL 不能删除'
+      ? 'The default changelist cannot be deleted'
       : change.files.length > 0
-        ? '把打开文件移到 Default CL 并删除此 CL'
-        : '只删除这个空 CL 记录'
+        ? 'Move open files to Default and delete this CL'
+        : 'Delete only the empty changelist record'
   elements.contextMenu.hidden = false
   positionContextMenu(event)
 }
@@ -766,7 +766,7 @@ function openDeleteModal(change) {
   if (activeTab !== 'pending' || !change || change.isDefault) return
   deleteTarget = change
   deleteBusy = false
-  elements.deleteCl.textContent = changeLabel(change) + ' · ' + change.files.length + ' 个文件'
+  elements.deleteCl.textContent = changeLabel(change) + ' · ' + change.files.length + ' files'
   elements.deleteWarning.textContent = change.files.length > 0
     ? '将删除该 CL 记录，并把其中的 ' + change.files.length + ' 个打开文件移到 Default changelist。工作区文件内容不会改变。此操作不可撤销。'
     : '仅删除这个空的 CL 记录，工作区文件不会改变。此操作不可撤销。'
@@ -775,7 +775,7 @@ function openDeleteModal(change) {
   elements.deleteError.hidden = true
   elements.deleteCancel.disabled = false
   elements.deleteConfirm.disabled = false
-  elements.deleteConfirm.textContent = '确认删除 CL'
+  elements.deleteConfirm.textContent = 'Delete CL'
   elements.deleteModal.hidden = false
 }
 
@@ -792,7 +792,7 @@ async function confirmDeleteChange() {
   elements.deleteError.hidden = true
   elements.deleteCancel.disabled = true
   elements.deleteConfirm.disabled = true
-  elements.deleteConfirm.textContent = '删除中…'
+  elements.deleteConfirm.textContent = 'Deleting...'
 
   try {
     const answer = await orca.plugin.request(
@@ -804,8 +804,8 @@ async function confirmDeleteChange() {
     deleteTarget = null
     showToast(
       answer.movedCount > 0
-        ? '已删除 ' + changeLabel(target) + '；' + answer.movedCount + ' 个文件已移到 Default'
-        : '已删除 ' + changeLabel(target)
+        ? 'Deleted ' + changeLabel(target) + '; moved ' + answer.movedCount + ' files to Default'
+        : 'Deleted ' + changeLabel(target)
     )
     pendingSnapshot = null
     pendingDiff = null
@@ -823,7 +823,7 @@ async function confirmDeleteChange() {
     if (!elements.deleteModal.hidden) {
       elements.deleteCancel.disabled = false
       elements.deleteConfirm.disabled = false
-      elements.deleteConfirm.textContent = '确认删除 CL'
+      elements.deleteConfirm.textContent = 'Delete CL'
     }
   }
 }
