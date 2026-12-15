@@ -757,6 +757,14 @@ html.dark .diff-hunk {
   background: rgba(0, 0, 0, 0.42);
 }
 
+.force-confirm-backdrop {
+  z-index: 1300;
+}
+
+.force-confirm-dialog {
+  max-width: 460px;
+}
+
 .modal {
   display: flex;
   flex-direction: column;

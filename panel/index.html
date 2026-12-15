@@ -103,13 +103,6 @@
           <div class="restore-warning">
             选中文件会执行 <code>p4 revert</code> + <code>p4 sync -f</code>，放弃本地修改并覆盖为远端版本。此操作不可撤销。
           </div>
-          <div id="get-latest-final-confirm" class="restore-final-confirm" hidden>
-            <div id="get-latest-final-confirm-text" class="restore-final-confirm-text"></div>
-            <div class="restore-final-actions">
-              <button id="get-latest-final-cancel" class="modal-button" type="button">返回选择</button>
-              <button id="get-latest-final-submit" class="modal-button danger" type="button">确认放弃并更新</button>
-            </div>
-          </div>
         </div>
         <details class="sync-details">
           <summary>查看 p4 预览输出</summary>
@@ -120,6 +113,18 @@
           <button id="get-latest-cancel" class="modal-button" type="button">取消</button>
           <button id="get-latest-revert" class="modal-button danger" type="button" disabled>恢复选中并强制更新</button>
           <button id="get-latest-confirm" class="modal-button" type="button" disabled>确认 Get Latest</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="get-latest-final-confirm" class="modal-backdrop force-confirm-backdrop" hidden>
+      <div class="modal force-confirm-dialog" role="alertdialog" aria-modal="true" aria-labelledby="get-latest-force-title">
+        <div id="get-latest-force-title" class="modal-title">确认强制更新</div>
+        <div class="modal-warning">选中文件会执行 p4 revert + p4 sync -f，放弃本地修改并覆盖为远端版本；此操作不可撤销。</div>
+        <div id="get-latest-final-confirm-text" class="restore-final-confirm-text"></div>
+        <div class="modal-actions">
+          <button id="get-latest-final-cancel" class="modal-button" type="button">返回选择</button>
+          <button id="get-latest-final-submit" class="modal-button danger" type="button">确认放弃并更新</button>
         </div>
       </div>
     </div>

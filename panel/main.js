@@ -989,7 +989,6 @@ function beginGetLatestRevert() {
   elements.getLatestFinalSubmit.disabled = false
   elements.getLatestFinalSubmit.textContent = '确认恢复并完成 Get Latest'
   elements.getLatestFinalCancel.disabled = false
-  elements.getLatestFinalConfirm.scrollIntoView?.({ block: 'nearest' })
 }
 
 function updateGetLatestSelection() {
@@ -1193,6 +1192,7 @@ async function revertSelectedAndSync(depotPaths) {
   if (getLatestBusy || !getLatestSource) return
   if (!Array.isArray(depotPaths) || depotPaths.length === 0) return
   const source = getLatestSource
+  hideGetLatestFinalConfirmation()
 
   getLatestBusy = true
   elements.getLatestButton.disabled = true
@@ -2260,6 +2260,9 @@ elements.getLatestFinalSubmit.addEventListener('click', () => {
 elements.getLatestConfirm.addEventListener('click', () => void runGetLatest())
 elements.getLatestModal.addEventListener('click', (event) => {
   if (event.target === elements.getLatestModal) closeGetLatestModal()
+})
+elements.getLatestFinalConfirm.addEventListener('click', (event) => {
+  if (event.target === elements.getLatestFinalConfirm) hideGetLatestFinalConfirmation()
 })
 elements.submitCancel.addEventListener('click', closeSubmitModal)
 elements.mergeTargetStream.addEventListener('change', () => {
