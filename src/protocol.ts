@@ -6,6 +6,7 @@ import type {
   MergeSubmitResult,
   MergeTargetsResult,
   HistorySnapshot,
+  DeleteChangeResult,
   DiffSection,
   PendingDiff,
   PendingSnapshot,
@@ -75,6 +76,11 @@ declare module 'orca' {
     'p4.pending.revert': {
       input: { workspaceId: string; changeId: string }
       output: RevertChangeResult
+    }
+    /** Deletes an empty numbered pending changelist without touching workspace files. */
+    'p4.pending.delete': {
+      input: { workspaceId: string; changeId: string }
+      output: DeleteChangeResult
     }
     /** Opens one pending file in the current Orca workspace. */
     'p4.file.open': {

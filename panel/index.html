@@ -69,6 +69,7 @@
       </button>
       <button id="context-merge" class="context-menu-item" type="button" role="menuitem" hidden>Merge to branch...</button>
       <button id="context-revert" class="context-menu-item" type="button" role="menuitem" hidden>Revert changes...</button>
+      <button id="context-delete" class="context-menu-item" type="button" role="menuitem" hidden>Delete CL...</button>
       <button id="context-open-file" class="context-menu-item" type="button" role="menuitem" hidden>打开文件</button>
       <button id="context-copy" class="context-menu-item" type="button" role="menuitem">
         <span>&#x590D;&#x5236; changelist number</span>
@@ -184,6 +185,22 @@
         <div class="modal-actions">
           <button id="revert-cancel" class="modal-button" type="button">Cancel</button>
           <button id="revert-confirm" class="modal-button danger" type="button">Confirm Revert</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="delete-modal" class="modal-backdrop" hidden>
+      <div class="modal delete-dialog" role="dialog" aria-modal="true" aria-labelledby="delete-title">
+        <div id="delete-title" class="modal-title">Delete changelist</div>
+        <div class="modal-meta">
+          <span id="delete-cl" class="badge accent"></span>
+        </div>
+        <div class="modal-warning">Only this empty pending changelist record is deleted. Workspace files are not reverted, synced, or deleted. This cannot be undone.</div>
+        <div id="delete-description" class="merge-description"></div>
+        <div id="delete-error" class="callout danger" role="alert" hidden></div>
+        <div class="modal-actions">
+          <button id="delete-cancel" class="modal-button" type="button">Cancel</button>
+          <button id="delete-confirm" class="modal-button danger" type="button">Delete CL</button>
         </div>
       </div>
     </div>

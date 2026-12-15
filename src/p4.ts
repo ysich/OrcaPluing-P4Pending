@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
 import type {
+  DeleteChangeResult,
   DiffSection,
   GetLatestItem,
   GetLatestResult,
@@ -1465,6 +1466,37 @@ export class OrcaP4Service implements P4Service {
     const runner = await this.runner()
     const section = await buildFileDiff(runner, workspace.path, file)
     return limitDiffSections([section], MAX_DIFF_CHARS).sections[0]
+  }
+
+  async deleteChange(input: {
+    workspaceId: string
+    changeId: string
+  }): Promise<DeleteChangeResult> {
+    const workspace = await this.resolveWorkspace(input.workspaceId)
+    const snapshot = await this.scanWorkspace(workspace)
+    const change = snapshot.changes.find((item) => item.id === input.changeId)
+    if (!change) {
+      throw pluginError('invalid_params', `Pending changelist ${input.changeId} was not found.`)
+    }
+    if (change.isDefault || change.id === 'default') {
+      throw pluginError('invalid_params', 'The default changelist cannot be deleted.')
+    }
+    if (change.files.length > 0) {
+      throw pluginError(
+        'action_failed',
+        `Changelist ${change.id} still has ${change.files.length} open files. Revert files first; Delete CL does not change workspace files.`
+      )
+    }
+
+    const runner = await this.runner()
+    const args = ['change', '-d', change.id]
+    const result = await runner(args, { cwd: workspace.path, timeoutMs: 60000 })
+    if (result.code !== 0) throw commandFailure(args, result)
+    return {
+      workspaceId: workspace.id,
+      changeId: change.id,
+      output: [result.stdout, result.stderr].filter((part) => part.trim()).join('\n').trim()
+    }
   }
 
   async revertChange(input: {

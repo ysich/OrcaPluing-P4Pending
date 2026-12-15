@@ -67,6 +67,12 @@ export type PendingSubmitResult = {
   output: string
 }
 
+export type DeleteChangeResult = {
+  workspaceId: string
+  changeId: string
+  output: string
+}
+
 export type RevertChangeResult = {
   workspaceId: string
   changeId: string
@@ -188,6 +194,7 @@ export type P4Service = {
   getDiff(input: { workspaceId: string; changeId: string }): Promise<PendingDiff>
   getFileDiff(input: { workspaceId: string; changeId: string; depotPath: string }): Promise<DiffSection>
   revertChange(input: { workspaceId: string; changeId: string }): Promise<RevertChangeResult>
+  deleteChange(input: { workspaceId: string; changeId: string }): Promise<DeleteChangeResult>
   listMergeTargets(input: { workspaceId: string; changeId: string }): Promise<MergeTargetsResult>
   previewMerge(input: {
     workspaceId: string

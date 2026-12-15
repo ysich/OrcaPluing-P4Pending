@@ -26,6 +26,7 @@ const elements = {
   contextChangeLabel: document.getElementById('context-change-label'),
   contextMerge: document.getElementById('context-merge'),
   contextRevert: document.getElementById('context-revert'),
+  contextDelete: document.getElementById('context-delete'),
   contextSubmit: document.getElementById('context-submit'),
   contextCopy: document.getElementById('context-copy'),
   contextCopyLine: document.getElementById('context-copy-line'),
@@ -62,6 +63,12 @@ const elements = {
   revertError: document.getElementById('revert-error'),
   revertCancel: document.getElementById('revert-cancel'),
   revertConfirm: document.getElementById('revert-confirm'),
+  deleteModal: document.getElementById('delete-modal'),
+  deleteCl: document.getElementById('delete-cl'),
+  deleteDescription: document.getElementById('delete-description'),
+  deleteError: document.getElementById('delete-error'),
+  deleteCancel: document.getElementById('delete-cancel'),
+  deleteConfirm: document.getElementById('delete-confirm'),
   getLatestModal: document.getElementById('get-latest-modal'),
   getLatestWorkspace: document.getElementById('get-latest-workspace'),
   getLatestSummary: document.getElementById('get-latest-summary'),
@@ -124,6 +131,8 @@ let mergePreviewResult = null
 let mergeBusy = false
 let revertTarget = null
 let revertBusy = false
+let deleteTarget = null
+let deleteBusy = false
 let getLatestBusy = false
 let getLatestSource = null
 let getLatestBlockedItems = []
@@ -266,6 +275,16 @@ function showContextMenu(change, event, row, kind) {
   elements.contextMerge.disabled = kind !== 'history'
   elements.contextRevert.hidden = kind !== 'pending'
   elements.contextRevert.disabled = kind !== 'pending' || change.files.length === 0
+  elements.contextDelete.hidden = kind !== 'pending'
+  elements.contextDelete.disabled =
+    kind !== 'pending' || change.isDefault || change.files.length > 0
+  elements.contextDelete.title = kind !== 'pending'
+    ? ''
+    : change.isDefault
+      ? 'The default changelist cannot be deleted'
+      : change.files.length > 0
+        ? 'Revert this changelist before deleting it'
+        : 'Delete only the empty changelist record'
   elements.contextMenu.hidden = false
   positionContextMenu(event)
 }
@@ -283,6 +302,7 @@ function showDiffContextMenu(section, event) {
   elements.contextMerge.hidden = true
   elements.contextRevert.hidden = true
   elements.contextCopyLine.hidden = true
+  elements.contextDelete.hidden = true
   elements.contextCopyLineNumber.hidden = true
   elements.contextOpenFile.hidden = false
   elements.contextOpenFile.disabled = !canOpen
@@ -357,6 +377,7 @@ function showDiffLineContextMenu(section, file, rows, row, event) {
   elements.contextMerge.hidden = true
   elements.contextRevert.hidden = true
   elements.contextCopyLine.hidden = false
+  elements.contextDelete.hidden = true
   elements.contextCopyLineNumber.hidden = !diffLineNumbers(rows)
   elements.contextOpenFile.hidden = false
   const canOpen =
@@ -737,6 +758,65 @@ async function confirmRevertChange() {
       elements.revertCancel.disabled = false
       elements.revertConfirm.disabled = false
       elements.revertConfirm.textContent = 'Confirm Revert'
+    }
+  }
+}
+
+function openDeleteModal(change) {
+  if (activeTab !== 'pending' || !change || change.isDefault || change.files.length > 0) return
+  deleteTarget = change
+  deleteBusy = false
+  elements.deleteCl.textContent = changeLabel(change)
+  elements.deleteDescription.textContent = change.description || ''
+  elements.deleteError.textContent = ''
+  elements.deleteError.hidden = true
+  elements.deleteCancel.disabled = false
+  elements.deleteConfirm.disabled = false
+  elements.deleteConfirm.textContent = 'Delete CL'
+  elements.deleteModal.hidden = false
+}
+
+function closeDeleteModal() {
+  if (deleteBusy) return
+  elements.deleteModal.hidden = true
+  deleteTarget = null
+}
+
+async function confirmDeleteChange() {
+  if (deleteBusy || !deleteTarget || !pendingSnapshot?.workspace?.id) return
+  const target = deleteTarget
+  deleteBusy = true
+  elements.deleteError.hidden = true
+  elements.deleteCancel.disabled = true
+  elements.deleteConfirm.disabled = true
+  elements.deleteConfirm.textContent = 'Deleting...'
+
+  try {
+    await orca.plugin.request(
+      'p4.pending.delete',
+      { workspaceId: pendingSnapshot.workspace.id, changeId: target.id },
+      { timeoutMs: 60000 }
+    )
+    elements.deleteModal.hidden = true
+    deleteTarget = null
+    showToast('Deleted ' + changeLabel(target))
+    pendingSnapshot = null
+    pendingDiff = null
+    pendingSelectedId = null
+    resetPendingLazyDiffs()
+    historySnapshot = null
+    historyDiff = null
+    historySelectedId = null
+    await refreshActive()
+  } catch (error) {
+    elements.deleteError.textContent = errorText(error)
+    elements.deleteError.hidden = false
+  } finally {
+    deleteBusy = false
+    if (!elements.deleteModal.hidden) {
+      elements.deleteCancel.disabled = false
+      elements.deleteConfirm.disabled = false
+      elements.deleteConfirm.textContent = 'Delete CL'
     }
   }
 }
@@ -2028,6 +2108,13 @@ elements.contextRevert.addEventListener('click', () => {
     openRevertModal(target.change)
   }
 })
+elements.contextDelete.addEventListener('click', () => {
+  const target = contextTarget
+  hideContextMenu()
+  if (target?.kind === 'pending' && !elements.contextDelete.disabled) {
+    openDeleteModal(target.change)
+  }
+})
 elements.contextOpenFile.addEventListener('click', () => {
   const target = contextTarget
   hideContextMenu()
@@ -2095,6 +2182,11 @@ elements.revertConfirm.addEventListener('click', () => void confirmRevertChange(
 elements.revertModal.addEventListener('click', (event) => {
   if (event.target === elements.revertModal) closeRevertModal()
 })
+elements.deleteCancel.addEventListener('click', closeDeleteModal)
+elements.deleteConfirm.addEventListener('click', () => void confirmDeleteChange())
+elements.deleteModal.addEventListener('click', (event) => {
+  if (event.target === elements.deleteModal) closeDeleteModal()
+})
 elements.submitModal.addEventListener('click', (event) => {
   if (event.target === elements.submitModal) closeSubmitModal()
 })
@@ -2112,6 +2204,7 @@ document.addEventListener('keydown', (event) => {
     hideGetLatestFinalConfirmation()
     return
   }
+  if (!elements.deleteModal.hidden) closeDeleteModal()
   if (!elements.revertModal.hidden) closeRevertModal()
   if (!elements.mergeModal.hidden) closeMergeModal()
   if (!elements.getLatestModal.hidden) closeGetLatestModal()
