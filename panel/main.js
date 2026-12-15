@@ -15,6 +15,8 @@ const elements = {
   emptyDescription: document.getElementById('empty-description'),
   detail: document.getElementById('detail'),
   diffBadges: document.getElementById('diff-badges'),
+  diffFileFilter: document.getElementById('diff-file-filter'),
+  diffFileFilterEmpty: document.getElementById('diff-file-filter-empty'),
   diffDivider: document.getElementById('diff-divider'),
   diffDividerLabel: document.getElementById('diff-divider-label'),
   diff: document.getElementById('diff'),
@@ -123,6 +125,8 @@ let historyDiffRequestId = 0
 let toastTimer = null
 let copyTipTimer = null
 let contextTarget = null
+let diffFileFilter = ''
+let diffFilterOwner = null
 let selectedDiffLines = []
 let diffSelectionAnchor = null
 let submitTarget = null
@@ -1706,9 +1710,23 @@ async function loadPendingFileDiff(section, content, meta) {
   }
 }
 
+function applyDiffFileFilter() {
+  const query = diffFileFilter.trim().toLowerCase()
+  let visibleCount = 0
+  for (const section of elements.diff.querySelectorAll('details.diff-section')) {
+    const haystack = (section.dataset.diffSearch || '').toLowerCase()
+    const visible = !query || haystack.includes(query)
+    section.hidden = !visible
+    if (visible) visibleCount += 1
+  }
+  elements.diffFileFilterEmpty.hidden = !(query && visibleCount === 0)
+}
+
 function appendDiff(diff) {
   elements.diff.replaceChildren()
   clearDiffLineSelection()
+  elements.diffFileFilter.hidden = true
+  elements.diffFileFilterEmpty.hidden = true
   if (!diff) {
     const empty = document.createElement('span')
     empty.className = 'diff-line diff-meta'
@@ -1742,9 +1760,25 @@ function appendDiff(diff) {
     return
   }
 
+  const filterOwner = String(activeTab) + ':' + String(diff.changeId)
+  if (filterOwner !== diffFilterOwner) {
+    diffFilterOwner = filterOwner
+    diffFileFilter = ''
+  }
+  const showFileFilter = sections.length > 1
+  elements.diffFileFilter.hidden = !showFileFilter
+  elements.diffFileFilter.value = showFileFilter ? diffFileFilter : ''
+  if (!showFileFilter) diffFileFilter = ''
+
   sections.forEach((section) => {
     const details = document.createElement('details')
     details.className = 'diff-section'
+    details.dataset.diffSearch = [
+      section.displayPath,
+      section.depotPath,
+      section.action,
+      section.fileType
+    ].filter(Boolean).join(' ')
     const key = diffSectionKey(section)
     const state = activeTab === 'pending' && key ? pendingFileDiffStates.get(key) ?? null : null
 
@@ -1863,6 +1897,7 @@ function appendDiff(diff) {
     details.append(summary, content)
     elements.diff.append(details)
   })
+  applyDiffFileFilter()
 }
 
 function renderDetail() {
@@ -2142,6 +2177,10 @@ elements.filter.addEventListener('input', () => {
   if (activeTab === 'pending') pendingFilter = elements.filter.value
   else historyFilter = elements.filter.value
   renderChanges()
+})
+elements.diffFileFilter.addEventListener('input', () => {
+  diffFileFilter = elements.diffFileFilter.value
+  applyDiffFileFilter()
 })
 
 elements.contextSubmit.addEventListener('click', () => {

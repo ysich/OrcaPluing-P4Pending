@@ -165,6 +165,15 @@ input {
 }
 
 .summary,
+.diff-file-filter {
+  width: 100%;
+}
+
+.diff-filter-empty {
+  padding: 8px;
+  text-align: center;
+}
+
 .diff-badges {
   display: flex;
   align-items: center;

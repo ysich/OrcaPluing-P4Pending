@@ -50,6 +50,8 @@
 
       <section id="detail" class="detail" hidden>
         <div id="diff-badges" class="diff-badges"></div>
+        <input id="diff-file-filter" class="filter diff-file-filter" type="search" placeholder="过滤 diff 文件路径" aria-label="过滤 diff 文件" autocomplete="off" hidden />
+        <div id="diff-file-filter-empty" class="hint diff-filter-empty" hidden>没有匹配的 diff 文件。</div>
         <div id="diff" class="diff-sections" aria-label="Pending diff"></div>
 
         <div id="detail-hint" class="hint">点击 diff 文件标题展开/收起；右键 pending diff 可打开文件。</div>

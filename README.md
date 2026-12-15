@@ -15,6 +15,7 @@ Orca sidebar plugin for browsing Perforce pending changelists in the current wor
 - Keeps the History list in a bounded scroll area and scrolls the selected changelist diff into view after clicking a row.
 - Auto-selects the changelist last viewed for this Orca workspace. On first use it prefers a non-empty default changelist, then the newest pending changelist.
 - Loads diffs grouped into collapsible per-file sections; all files start collapsed, and each section shows only P4 hunks and context lines.
+- Shows a file-path filter above multi-file diffs so large changelists can jump directly to a matching file.
 - Diff rows show old and new line numbers; drag the line-number gutter or Shift-click to select row ranges, and code text remains natively selectable for copying names or expressions. Right-click selected rows to copy their content or a file-qualified reference such as `ChatWindow.cs:149-152`; right-clicking a diff file or line also offers `copy file path` (local path when available, otherwise the depot path).
 - Uses a compact CL title and a larger pending description for faster scanning.
 - Get Latest previews `p4 sync -s -n`, then runs `p4 sync -s` only after confirmation; local modifications are never force-overwritten.
