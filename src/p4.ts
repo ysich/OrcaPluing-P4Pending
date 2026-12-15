@@ -399,7 +399,8 @@ export function buildP4Environment(
 }
 
 export function summarizeSyncOutput(
-  output: string
+  output: string,
+  openedByPath: ReadonlyMap<string, string> = new Map()
 ): {
   affectedCount: number
   blockedCount: number
@@ -430,7 +431,15 @@ export function summarizeSyncOutput(
         : blocked
           ? 'blocked'
           : 'other'
-    return { depotPath, localPath, action, reason, blocked, line }
+    return {
+      depotPath,
+      localPath,
+      action,
+      reason,
+      blocked,
+      line,
+      changeId: openedByPath.get(depotPath) ?? null
+    }
   })
 
   const blockedCount = items.filter((item) => item.blocked).length
@@ -2071,8 +2080,21 @@ export class OrcaP4Service implements P4Service {
     })
     if (result.code !== 0) throw commandFailure(args, result)
 
+    const openedResult = await runner(
+      ['-F', '%depotFile%|%change%', 'opened'],
+      { cwd: workspace.path, timeoutMs: 60000 }
+    )
+    const openedByPath = new Map<string, string>()
+    if (openedResult.code === 0) {
+      for (const fields of parseP4Records(openedResult.stdout)) {
+        if (fields.length >= 2 && fields[0]?.startsWith('//')) {
+          openedByPath.set(fields[0], normalizeChangeId(fields[1]))
+        }
+      }
+    }
     const summary = summarizeSyncOutput(
-      [result.stdout, result.stderr].filter((part) => part.trim()).join('\n')
+      [result.stdout, result.stderr].filter((part) => part.trim()).join('\n'),
+      openedByPath
     )
     return {
       workspaceId: workspace.id,

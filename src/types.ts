@@ -88,6 +88,7 @@ export type GetLatestItem = {
   reason: string
   blocked: boolean
   line: string
+  changeId: string | null
 }
 
 export type GetLatestResult = {

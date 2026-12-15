@@ -963,6 +963,21 @@ html.dark .diff-hunk {
   overflow-wrap: anywhere;
 }
 
+.restore-file-cl {
+  align-self: flex-start;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--orca-accent);
+  color: var(--orca-accent-foreground);
+  font-size: 10px;
+  font-weight: 650;
+}
+
+.restore-file-cl.unopened {
+  background: var(--orca-muted);
+  color: var(--orca-muted-foreground);
+}
+
 .restore-warning {
   padding: 6px 8px;
   border: 1px solid var(--orca-destructive);

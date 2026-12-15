@@ -123,7 +123,8 @@ test('registers the list, diff, merge, open-file and submit handlers', async () 
           action: 'blocked',
           reason: "can't update modified file D:\\b.cs",
           blocked: true,
-          line: "//depot/b.cs#2 - can't update modified file D:\\b.cs"
+          line: "//depot/b.cs#2 - can't update modified file D:\\b.cs",
+          changeId: '3820172'
         }
       ],
       lines: ['//depot/a.cs#2 - updating', "//depot/b.cs#2 - can't update modified file"],

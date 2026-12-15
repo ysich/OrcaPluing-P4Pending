@@ -929,6 +929,23 @@ function hideGetLatestFinalConfirmation() {
   elements.getLatestFinalCancel.disabled = false
 }
 
+function selectedGetLatestChangeSummary(depotPaths) {
+  const selected = new Set(depotPaths)
+  const counts = new Map()
+  for (const item of getLatestBlockedItems) {
+    if (!selected.has(item.depotPath)) continue
+    const label = item.changeId
+      ? item.changeId === 'default'
+        ? 'Default changelist'
+        : 'CL ' + item.changeId
+      : '未加入 Pending CL'
+    counts.set(label, (counts.get(label) || 0) + 1)
+  }
+  return Array.from(counts.entries())
+    .map(([label, count]) => label + ' (' + String(count) + ')')
+    .join('、')
+}
+
 function beginGetLatestRevert() {
   if (getLatestBusy || !getLatestSource) return
   const depotPaths = selectedGetLatestPaths()
@@ -938,8 +955,11 @@ function beginGetLatestRevert() {
   }
 
   getLatestPendingRevertPaths = depotPaths
+  const changeSummary = selectedGetLatestChangeSummary(depotPaths)
   elements.getLatestFinalConfirmText.textContent =
-    `将永久放弃 ${depotPaths.length} 个文件的本地修改，强制更新到远端版本，并自动完成其余文件的 Get Latest。此操作不可撤销。`
+    '将永久放弃 ' + String(depotPaths.length) + ' 个文件的本地修改，强制更新到远端版本，并自动完成其余文件的 Get Latest。' +
+    (changeSummary ? ' 当前 Pending 归属：' + changeSummary + '。' : '') +
+    '此操作不可撤销。'
   elements.getLatestFinalConfirm.hidden = false
   elements.getLatestFinalSubmit.disabled = false
   elements.getLatestFinalSubmit.textContent = '确认恢复并完成 Get Latest'
@@ -993,7 +1013,14 @@ function renderGetLatestBlockedItems(items) {
     reason.className = 'restore-file-reason'
     reason.textContent = item.reason || '本地修改阻止更新'
 
-    copy.append(filePath, reason)
+    const changeTag = document.createElement('span')
+    changeTag.className = 'restore-file-cl' + (item.changeId ? '' : ' unopened')
+    changeTag.textContent = item.changeId
+      ? item.changeId === 'default'
+        ? 'Default changelist'
+        : 'CL ' + item.changeId
+      : 'Not in pending CL'
+    copy.append(filePath, reason, changeTag)
     label.append(checkbox, copy)
     elements.getLatestFileList.append(label)
   }

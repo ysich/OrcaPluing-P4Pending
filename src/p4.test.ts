@@ -350,7 +350,11 @@ test('summarizes safe sync output', () => {
       '//depot/b.cs#1 - added as D:\\b.cs',
       "//depot/c.cs#4 - can't update modified file D:\\c.cs",
       'Some non-file status'
-    ].join('\n')
+    ].join('\n'),
+    new Map([
+      ['//depot/a.cs', 'default'],
+      ['//depot/c.cs', '3821073']
+    ])
   )
   assert.equal(summary.affectedCount, 2)
   assert.equal(summary.blockedCount, 1)
@@ -358,4 +362,7 @@ test('summarizes safe sync output', () => {
   assert.equal(summary.items[2].depotPath, '//depot/c.cs')
   assert.equal(summary.items[2].localPath, 'D:\\c.cs')
   assert.equal(summary.items[2].blocked, true)
+  assert.equal(summary.items[2].changeId, '3821073')
+  assert.equal(summary.items[0].changeId, 'default')
+  assert.equal(summary.items[1].changeId, null)
 })
