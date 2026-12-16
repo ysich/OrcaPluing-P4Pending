@@ -14,7 +14,9 @@ import {
   chooseSuggestedChange,
   isBinaryFileType,
   replaceSubmitDescription,
-  resolvePendingMerges,
+  assertNoPendingResolves,
+  collectPendingResolves,
+  resolvePendingFileWithRunner,
   summarizeSyncOutput,
   normalizeChangeId,
   parseDescribeDescription,
@@ -27,6 +29,8 @@ import {
   parseP4Streams,
   parseTaggedMergeChange,
   parsePendingSummaries,
+  parsePendingResolveTargets,
+  parseResolvePreviewDetails,
   parseSubmittedChangeId,
   parseUnifiedDiffSections,
   type P4Runner
@@ -222,57 +226,230 @@ test('builds a safe revert command scoped to the selected changelist', () => {
   ])
 })
 
-test('auto-resolves safe merges before submit', async () => {
-  let previewCount = 0
+test('parses pending resolve targets and P4 merge summary details', () => {
+  const targets = parsePendingResolveTargets(
+    [
+      'D:\\xgame_new\\Assets\\Document\\AllLanguage.csv - merging //paproj/trunk/Assets/Document/AllLanguage.csv#1951',
+      'D:\\xgame_new\\Assets\\Other.cs - copy from //paproj/trunk/Assets/Other.cs#7'
+    ].join('\n')
+  )
+  assert.equal(targets.length, 2)
+  assert.equal(targets[0].resolveAction, 'merging')
+  assert.equal(targets[0].sourcePath, '//paproj/trunk/Assets/Document/AllLanguage.csv')
+  assert.equal(targets[0].sourceRevision, 1951)
+  assert.equal(targets[1].resolveAction, 'copy from')
+  assert.equal(targets[1].sourceRevision, 7)
+
+  const details = parseResolvePreviewDetails(
+    [
+      'D:\\xgame_new\\Assets\\Document\\AllLanguage.csv - merging //paproj/trunk/Assets/Document/AllLanguage.csv#1951 using base //paproj/trunk/Assets/Document/AllLanguage.csv#1950',
+      'Diff chunks: 1 yours + 2 theirs + 0 both + 1 conflicting',
+      'Accept(a) Edit(e) Diff(e) Merge(m) Skip(s) Help(?) am: ... - resolve skipped.'
+    ].join('\n')
+  )
+  assert.equal(details.basePath, '//paproj/trunk/Assets/Document/AllLanguage.csv')
+  assert.equal(details.baseRevision, 1950)
+  assert.equal(details.yoursChunks, 1)
+  assert.equal(details.theirsChunks, 2)
+  assert.equal(details.conflictingChunks, 1)
+  assert.equal(details.hasChunkCounts, true)
+
+  const binaryDetails = parseResolvePreviewDetails(
+    [
+      'D:\\xgame_new\\Assets\\UI\\Prefabs\\Chat\\ChatWindow.prefab - vs //paproj/trunk/Assets/UI/Prefabs/Chat/ChatWindow.prefab#12',
+      'Non-text diff: 0 yours + 0 theirs + 0 both + 1 conflicting',
+      'Accept (at/ay) Skip (s) Help (?) : ... - resolve skipped.'
+    ].join('\n')
+  )
+  assert.equal(binaryDetails.baseRevision, null)
+  assert.equal(binaryDetails.hasChunkCounts, true)
+  assert.equal(binaryDetails.conflictingChunks, 1)
+})
+
+test('collects pending resolves with local and incoming diffs', async () => {
+  const calls: string[][] = []
+  const runner: P4Runner = async (args, options) => {
+    calls.push([...args])
+    if (args[0] === 'resolve' && args[1] === '-n') {
+      return {
+        code: 0,
+        stdout:
+          'D:\\xgame_new\\Assets\\Document\\AllLanguage.csv - merging //paproj/trunk/Assets/Document/AllLanguage.csv#1951\n',
+        stderr: ''
+      }
+    }
+    if (args[0] === '-F' && args[2] === 'opened') {
+      assert.deepEqual(args, [
+        '-F',
+        '%depotFile%|%action%|%change%|%type%',
+        'opened',
+        '-c',
+        '3823612'
+      ])
+      return {
+        code: 0,
+        stdout:
+          '//paproj/trunk/Assets/Document/AllLanguage.csv|edit|Change 3823612|text\n',
+        stderr: ''
+      }
+    }
+    if (args[0] === '-F' && args[2] === 'where') {
+      return {
+        code: 0,
+        stdout:
+          '//paproj/trunk/Assets/Document/AllLanguage.csv|D:\\xgame_new\\Assets\\Document\\AllLanguage.csv\n',
+        stderr: ''
+      }
+    }
+    if (args[0] === 'resolve' && args[1] === '-o') {
+      assert.equal(options.input, 's\ns\ns\n')
+      return {
+        code: 0,
+        stdout: [
+          'D:\\xgame_new\\Assets\\Document\\AllLanguage.csv - merging //paproj/trunk/Assets/Document/AllLanguage.csv#1951 using base //paproj/trunk/Assets/Document/AllLanguage.csv#1950',
+          'Diff chunks: 1 yours + 1 theirs + 0 both + 0 conflicting',
+          'Accept(a) Edit(e) Diff(d) Merge(m) Skip(s) Help(?) am: ... - resolve skipped.'
+        ].join('\n'),
+        stderr: ''
+      }
+    }
+    if (args[0] === 'diff') {
+      assert.deepEqual(args, ['diff', '-du', '//paproj/trunk/Assets/Document/AllLanguage.csv#1950'])
+      return {
+        code: 0,
+        stdout: '--- //paproj/trunk/Assets/Document/AllLanguage.csv\n+++ D:\\xgame_new\\Assets\\Document\\AllLanguage.csv\n@@ -1 +1 @@\n-old\n+local\n',
+        stderr: ''
+      }
+    }
+    if (args[0] === 'diff2') {
+      assert.deepEqual(args, [
+        'diff2',
+        '-du',
+        '//paproj/trunk/Assets/Document/AllLanguage.csv#1950',
+        '//paproj/trunk/Assets/Document/AllLanguage.csv#1951'
+      ])
+      return {
+        code: 0,
+        stdout: '==== //paproj/trunk/Assets/Document/AllLanguage.csv#1950 (text) - //paproj/trunk/Assets/Document/AllLanguage.csv#1951 (text) ==== content\n@@ -1 +1 @@\n-old\n+remote\n',
+        stderr: ''
+      }
+    }
+    throw new Error('unexpected p4 args: ' + args.join(' '))
+  }
+
+  const result = await collectPendingResolves(
+    runner,
+    'D:\\xgame_new',
+    'workspace-xgame',
+    '3823612'
+  )
+  assert.equal(result.clean, false)
+  assert.equal(result.files.length, 1)
+  const file = result.files[0]
+  assert.equal(file.depotPath, '//paproj/trunk/Assets/Document/AllLanguage.csv')
+  assert.equal(file.displayPath, 'Assets/Document/AllLanguage.csv')
+  assert.equal(file.baseRevision, 1950)
+  assert.equal(file.sourceRevision, 1951)
+  assert.equal(file.conflictingChunks, 0)
+  assert.equal(file.hasConflicts, false)
+  assert.match(file.yoursDiff, /\+local/)
+  assert.match(file.theirsDiff, /\+remote/)
+  assert.equal(calls.length, 6)
+})
+
+test('blocks submit without silently auto-resolving pending merges', async () => {
   const calls: string[][] = []
   const runner: P4Runner = async (args) => {
     calls.push([...args])
     if (args[0] === 'resolve' && args[1] === '-n') {
-      previewCount += 1
       return {
         code: 0,
         stdout:
-          previewCount === 1
-            ? '//depot/AllLanguage.csv - merging #1951\n'
-            : 'No file(s) to resolve.\n',
+          'D:\\xgame_new\\Assets\\Document\\AllLanguage.csv - merging //paproj/trunk/Assets/Document/AllLanguage.csv#1951\n',
         stderr: ''
       }
     }
-    if (args[0] === 'resolve' && args[1] === '-am') {
-      return { code: 0, stdout: '//depot/AllLanguage.csv - merging\n', stderr: '' }
-    }
     throw new Error('unexpected p4 args: ' + args.join(' '))
   }
 
-  await resolvePendingMerges(runner, 'D:\\xgame_new', '3823612')
-  assert.equal(calls.length, 3)
-  assert.deepEqual(calls[0], ['resolve', '-n', '-c', '3823612'])
-  assert.deepEqual(calls[1], ['resolve', '-am', '-c', '3823612'])
-  assert.deepEqual(calls[2], ['resolve', '-n', '-c', '3823612'])
-})
-
-test('stops submit preparation when merges still need manual resolution', async () => {
-  let previewCount = 0
-  const runner: P4Runner = async (args) => {
-    if (args[0] === 'resolve' && args[1] === '-n') {
-      previewCount += 1
-      return { code: 0, stdout: '//depot/Conflicted.cs - merging\n', stderr: '' }
-    }
-    if (args[0] === 'resolve' && args[1] === '-am') {
-      return { code: 0, stdout: '//depot/Conflicted.cs - merging\n', stderr: '' }
-    }
-    throw new Error('unexpected p4 args: ' + args.join(' '))
-  }
-
+  let code = ''
   let message = ''
   try {
-    await resolvePendingMerges(runner, 'D:\\xgame_new', '3823612')
+    await assertNoPendingResolves(runner, 'D:\\xgame_new', '3823612')
   } catch (error) {
+    const codeValue = (error as { code?: unknown } | null)?.code
+    code = typeof codeValue === 'string' ? codeValue : ''
     message = error instanceof Error ? error.message : String(error)
   }
-  assert.equal(previewCount, 2)
-  assert.match(message, /unresolved merges/)
-  assert.match(message, /Conflicted\.cs/)
+  assert.equal(code, 'unresolved_merges')
+  assert.match(message, /unresolved merge file/)
+  assert.deepEqual(calls, [['resolve', '-n', '-c', '3823612']])
+})
+
+test('resolves a pending file with the selected strategy and reports remaining merges', async () => {
+  const calls: string[][] = []
+  const conflictRunner: P4Runner = async (args) => {
+    calls.push([...args])
+    if (args[0] === 'resolve' && args[1] === '-am') {
+      return { code: 0, stdout: '... - resolve skipped.', stderr: '' }
+    }
+    if (args[0] === 'resolve' && args[1] === '-n') {
+      return {
+        code: 0,
+        stdout:
+          'D:\\xgame_new\\Assets\\Document\\AllLanguage.csv - merging //paproj/trunk/Assets/Document/AllLanguage.csv#1951\n',
+        stderr: ''
+      }
+    }
+    throw new Error('unexpected p4 args: ' + args.join(' '))
+  }
+
+  const skipped = await resolvePendingFileWithRunner(
+    conflictRunner,
+    'D:\\xgame_new',
+    'workspace-xgame',
+    '3823612',
+    '//paproj/trunk/Assets/Document/AllLanguage.csv',
+    'auto'
+  )
+  assert.equal(skipped.resolved, false)
+  assert.equal(skipped.remainingCount, 1)
+  assert.equal(skipped.clean, false)
+  assert.deepEqual(calls[0], [
+    'resolve',
+    '-am',
+    '-c',
+    '3823612',
+    '//paproj/trunk/Assets/Document/AllLanguage.csv'
+  ])
+  assert.deepEqual(calls[1], [
+    'resolve',
+    '-n',
+    '-c',
+    '3823612',
+    '//paproj/trunk/Assets/Document/AllLanguage.csv'
+  ])
+
+  const cleanCalls: string[][] = []
+  const cleanRunner: P4Runner = async (args) => {
+    cleanCalls.push([...args])
+    if (args[0] === 'resolve' && (args[1] === '-at' || args[1] === '-ay')) {
+      return { code: 0, stdout: 'resolved', stderr: '' }
+    }
+    return { code: 0, stdout: 'No file(s) to resolve.\n', stderr: '' }
+  }
+  const accepted = await resolvePendingFileWithRunner(
+    cleanRunner,
+    'D:\\xgame_new',
+    'workspace-xgame',
+    '3823612',
+    '//paproj/trunk/Assets/Document/AllLanguage.csv',
+    'theirs'
+  )
+  assert.equal(accepted.resolved, true)
+  assert.equal(accepted.clean, true)
+  assert.equal(accepted.remainingCount, 0)
+  assert.equal(cleanCalls[0][1], '-at')
 })
 
 test('lists history from all users in the current client view', () => {

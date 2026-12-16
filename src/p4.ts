@@ -22,8 +22,12 @@ import type {
   PendingChange,
   PendingDiff,
   PendingFile,
+  PendingResolveFile,
+  PendingResolveStrategy,
+  PendingResolvesResult,
   PendingSnapshot,
   PendingSubmitResult,
+  ResolvePendingFileResult,
   RevertAndSyncResult,
   RevertChangeResult,
   WorkspaceListResult
@@ -35,6 +39,8 @@ export const HISTORY_PAGE_SIZE = 100
 export const MAX_HISTORY_CHANGES = 500
 export const MAX_LISTED_FILES = 2000
 export const MAX_DIFF_CHARS = 80000
+export const MAX_PENDING_RESOLVE_FILES = 50
+export const MAX_RESOLVE_DIFF_CHARS = 24000
 const MAX_ADDED_FILE_BYTES = 2 * 1024 * 1024
 const MAX_P4_BUFFER = 16 * 1024 * 1024
 const SELECTIONS_KEY = 'selectedChanges'
@@ -220,37 +226,380 @@ function isNoResolveMessage(text: string): boolean {
   return /^No file\(s\) to resolve\.?$/im.test(text.trim())
 }
 
-export async function resolvePendingMerges(
+export type PendingResolveTarget = {
+  localPath: string
+  resolveAction: string
+  sourcePath: string | null
+  sourceRevision: number | null
+}
+
+export type ResolvePreviewDetails = {
+  basePath: string | null
+  baseRevision: number | null
+  yoursChunks: number
+  theirsChunks: number
+  bothChunks: number
+  conflictingChunks: number
+  hasChunkCounts: boolean
+}
+
+type OpenedFileMapping = {
+  depotPath: string
+  localPath: string
+  action: string
+  fileType: string
+}
+
+const RESOLVE_STRATEGY_FLAGS: Record<PendingResolveStrategy, string> = {
+  auto: '-am',
+  yours: '-ay',
+  theirs: '-at'
+}
+
+export function parsePendingResolveTargets(output: string): PendingResolveTarget[] {
+  const targets: PendingResolveTarget[] = []
+  for (const rawLine of normalizeNewlines(output).split('\n')) {
+    const line = rawLine.trim()
+    if (!line || isNoResolveMessage(line)) continue
+    const lineMatch = line.match(/^(.+?)\s+-\s+(.+)$/)
+    if (!lineMatch) continue
+    const localPath = lineMatch[1].trim()
+    const detail = lineMatch[2].trim()
+    if (!localPath || /^No file\(s\)/i.test(localPath)) continue
+
+    const refMatch = detail.match(/^(.*?)\s*(\/\/.+)#(\d+)\s*$/)
+    if (refMatch) {
+      targets.push({
+        localPath,
+        resolveAction: refMatch[1].trim() || 'resolve',
+        sourcePath: refMatch[2].trim(),
+        sourceRevision: Number(refMatch[3])
+      })
+      continue
+    }
+    targets.push({
+      localPath,
+      resolveAction: detail,
+      sourcePath: null,
+      sourceRevision: null
+    })
+  }
+  return targets
+}
+
+export function parseResolvePreviewDetails(output: string): ResolvePreviewDetails {
+  const text = normalizeNewlines(output)
+  const baseMatch = text.match(/using base\s+(.+)#(\d+)\s*$/m)
+  const chunkMatch = text.match(
+    /(?:Diff chunks?|Non-text diff):\s*(\d+)\s+yours\s*\+\s*(\d+)\s+theirs\s*\+\s*(\d+)\s+both\s*\+\s*(\d+)\s+conflicting/i
+  )
+  return {
+    basePath: baseMatch?.[1]?.trim() ?? null,
+    baseRevision: baseMatch ? Number(baseMatch[2]) : null,
+    yoursChunks: chunkMatch ? Number(chunkMatch[1]) : 0,
+    theirsChunks: chunkMatch ? Number(chunkMatch[2]) : 0,
+    bothChunks: chunkMatch ? Number(chunkMatch[3]) : 0,
+    conflictingChunks: chunkMatch ? Number(chunkMatch[4]) : 0,
+    hasChunkCounts: Boolean(chunkMatch)
+  }
+}
+
+function buildOpenedFileMappings(
+  output: string,
+  localPaths: ReadonlyMap<string, string>
+): OpenedFileMapping[] {
+  return parseOpenedRecords(output)
+    .filter((record) => record.depotPath.startsWith('//'))
+    .map((record) => ({
+      depotPath: record.depotPath,
+      localPath: localPaths.get(record.depotPath) ?? '',
+      action: record.action,
+      fileType: record.fileType
+    }))
+}
+
+function localPathKey(value: string): string {
+  const normalized = resolve(value).replace(/\\/g, '/')
+  return /^[A-Za-z]:\//.test(normalized) ? normalized.toLowerCase() : normalized
+}
+
+function firstOutputLine(result: P4CommandResult): string {
+  return (result.stderr || result.stdout)
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .find(Boolean) ?? `exit code ${result.code}`
+}
+
+function stripNulForDisplay(value: string): string {
+  return normalizeNewlines(value.replace(/\u0000/g, '')).trim()
+}
+
+function appendPreviewNote(current: string | null, addition: string): string {
+  return current ? `${current} ${addition}` : addition
+}
+
+async function listPendingResolveTargets(
+  runner: P4Runner,
+  cwd: string,
+  changeId: string
+): Promise<{ targets: PendingResolveTarget[]; text: string }> {
+  const args = ['resolve', '-n', '-c', changeId]
+  const result = await runner(args, { cwd, timeoutMs: 120000 })
+  const text = resolvePreviewText(result)
+  if (result.code !== 0 && !isNoResolveMessage(text)) {
+    throw commandFailure(args, result)
+  }
+  if (!text || isNoResolveMessage(text)) return { targets: [], text }
+  return { targets: parsePendingResolveTargets(text), text }
+}
+
+export async function assertNoPendingResolves(
   runner: P4Runner,
   cwd: string,
   changeId: string
 ): Promise<void> {
-  const previewArgs = ['resolve', '-n', '-c', changeId]
-  const preview = await runner(previewArgs, { cwd, timeoutMs: 120000 })
-  const previewText = resolvePreviewText(preview)
-  if (preview.code !== 0 && !isNoResolveMessage(previewText)) {
-    throw commandFailure(previewArgs, preview)
-  }
-  if (!previewText || isNoResolveMessage(previewText)) return
-
-  const autoArgs = ['resolve', '-am', '-c', changeId]
-  const automatic = await runner(autoArgs, { cwd, timeoutMs: 120000 })
-  const automaticText = resolvePreviewText(automatic)
-  if (automatic.code !== 0 && !isNoResolveMessage(automaticText)) {
-    throw commandFailure(autoArgs, automatic)
-  }
-
-  const remaining = await runner(previewArgs, { cwd, timeoutMs: 120000 })
-  const remainingText = resolvePreviewText(remaining)
-  if (remaining.code !== 0 && !isNoResolveMessage(remainingText)) {
-    throw commandFailure(previewArgs, remaining)
-  }
-  if (remainingText && !isNoResolveMessage(remainingText)) {
-    const details = remainingText.split('\n').slice(0, 20).join('\n')
+  const unresolved = await listPendingResolveTargets(runner, cwd, changeId)
+  const unresolvedCount =
+    unresolved.targets.length ||
+    (unresolved.text && !isNoResolveMessage(unresolved.text) ? 1 : 0)
+  if (unresolvedCount > 0) {
     throw pluginError(
-      'action_failed',
-      `Changelist ${changeId} still has unresolved merges. Resolve them in P4V or run \`p4 resolve -c ${changeId}\` before submitting.\n${details}`
+      'unresolved_merges',
+      `Changelist ${changeId} has ${unresolvedCount} unresolved merge file(s). Open Resolve merges... before submitting.`
     )
+  }
+}
+
+async function buildPendingResolveFile(
+  runner: P4Runner,
+  cwd: string,
+  changeId: string,
+  target: PendingResolveTarget,
+  mapping: OpenedFileMapping | undefined
+): Promise<PendingResolveFile> {
+  const depotPath = mapping?.depotPath ?? target.sourcePath ?? ''
+  const localPath = mapping?.localPath || target.localPath
+  const action = mapping?.action || 'edit'
+  const fileType = mapping?.fileType || ''
+  const binary = isBinaryFileType(fileType)
+  const displayPath = workspaceRelative(cwd, localPath) || depotPath || localPath
+
+  const previewArgs = ['resolve', '-o', '-c', changeId, depotPath || localPath]
+  const preview = await runner(previewArgs, {
+    cwd,
+    input: 's\ns\ns\n',
+    timeoutMs: 120000
+  })
+  const previewText = resolvePreviewText(preview)
+  const details = parseResolvePreviewDetails(previewText)
+  let note: string | null = null
+
+  if (
+    preview.code !== 0 &&
+    !isNoResolveMessage(previewText) &&
+    !/resolve skipped/i.test(previewText)
+  ) {
+    note = appendPreviewNote(
+      note,
+      `Unable to read P4 conflict summary: ${firstOutputLine(preview)}`
+    )
+  }
+
+  const sourcePath = target.sourcePath
+  const sourceRevision = target.sourceRevision
+  const basePath = details.basePath
+  const baseRevision = details.baseRevision
+  let yoursDiff = ''
+  let theirsDiff = ''
+  let diffTruncated = false
+
+  if (!binary && (!basePath || baseRevision === null)) {
+    note = appendPreviewNote(note, 'P4 did not report a common base revision for this merge.')
+  } else if (!binary) {
+    const yoursArgs = ['diff', '-du', `${basePath}#${baseRevision}`]
+    const yours = await runner(yoursArgs, { cwd, timeoutMs: 120000 })
+    const yoursRaw = stripNulForDisplay(yours.stdout)
+    if (yours.code !== 0 && !yoursRaw) {
+      note = appendPreviewNote(
+        note,
+        `Unable to load local diff against base: ${firstOutputLine(yours)}`
+      )
+    } else {
+      const clipped = truncateText(yoursRaw, MAX_RESOLVE_DIFF_CHARS)
+      yoursDiff = clipped.text
+      diffTruncated = diffTruncated || clipped.truncated
+    }
+
+    if (sourcePath && sourceRevision !== null) {
+      const theirsArgs = [
+        'diff2',
+        '-du',
+        `${basePath}#${baseRevision}`,
+        `${sourcePath}#${sourceRevision}`
+      ]
+      const theirs = await runner(theirsArgs, { cwd, timeoutMs: 120000 })
+      const theirsRaw = stripNulForDisplay(theirs.stdout)
+      if (theirs.code !== 0 && !theirsRaw) {
+        note = appendPreviewNote(
+          note,
+          `Unable to load incoming diff against base: ${firstOutputLine(theirs)}`
+        )
+      } else {
+        const clipped = truncateText(theirsRaw, MAX_RESOLVE_DIFF_CHARS)
+        theirsDiff = clipped.text
+        diffTruncated = diffTruncated || clipped.truncated
+      }
+    } else {
+      note = appendPreviewNote(note, 'P4 did not report the incoming source revision.')
+    }
+  }
+
+  return {
+    depotPath,
+    localPath,
+    displayPath,
+    action,
+    fileType,
+    binary,
+    resolveAction: target.resolveAction,
+    sourcePath,
+    sourceRevision,
+    basePath,
+    baseRevision,
+    yoursChunks: details.yoursChunks,
+    theirsChunks: details.theirsChunks,
+    bothChunks: details.bothChunks,
+    conflictingChunks: details.conflictingChunks,
+    hasConflicts: details.conflictingChunks > 0,
+    hasChunkCounts: details.hasChunkCounts,
+    yoursDiff,
+    theirsDiff,
+    diffTruncated,
+    note
+  }
+}
+
+export async function collectPendingResolves(
+  runner: P4Runner,
+  cwd: string,
+  workspaceId: string,
+  changeId: string
+): Promise<PendingResolvesResult> {
+  const listed = await listPendingResolveTargets(runner, cwd, changeId)
+  if (listed.targets.length === 0) {
+    if (listed.text && !isNoResolveMessage(listed.text)) {
+      throw pluginError(
+        'action_failed',
+        `Unable to parse unresolved files for changelist ${changeId}:\n${listed.text.slice(0, 2000)}`
+      )
+    }
+    return {
+      workspaceId,
+      changeId,
+      files: [],
+      clean: true,
+      truncated: false,
+      fetchedAt: Date.now()
+    }
+  }
+
+  const openedArgs = [
+    '-F',
+    '%depotFile%|%action%|%change%|%type%',
+    'opened',
+    '-c',
+    changeId
+  ]
+  const opened = await runner(openedArgs, { cwd, timeoutMs: 120000 })
+  let mappings: OpenedFileMapping[] = []
+  if (opened.code === 0) {
+    const openedRecords = parseOpenedRecords(opened.stdout)
+    const localPaths = await resolveLocalPaths(
+      runner,
+      cwd,
+      openedRecords.map((record) => record.depotPath)
+    )
+    mappings = buildOpenedFileMappings(opened.stdout, localPaths)
+  } else if (!looksLikeNoOpenFiles(`${opened.stderr}\n${opened.stdout}`)) {
+    throw commandFailure(openedArgs, opened)
+  }
+  const mappingByLocal = new Map(mappings.map((item) => [localPathKey(item.localPath), item]))
+
+  const seen = new Set<string>()
+  const uniqueTargets = listed.targets.filter((target) => {
+    const mapping = mappingByLocal.get(localPathKey(target.localPath))
+    const key = (mapping?.depotPath ?? target.sourcePath ?? target.localPath).toLowerCase()
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+  const limitedTargets = uniqueTargets.slice(0, MAX_PENDING_RESOLVE_FILES)
+  const files: PendingResolveFile[] = []
+  for (const target of limitedTargets) {
+    const mapping = mappingByLocal.get(localPathKey(target.localPath))
+    files.push(
+      await buildPendingResolveFile(runner, cwd, changeId, target, mapping)
+    )
+  }
+
+  return {
+    workspaceId,
+    changeId,
+    files,
+    clean: false,
+    truncated: uniqueTargets.length > limitedTargets.length,
+    fetchedAt: Date.now()
+  }
+}
+
+export async function resolvePendingFileWithRunner(
+  runner: P4Runner,
+  cwd: string,
+  workspaceId: string,
+  changeId: string,
+  depotPath: string,
+  strategy: PendingResolveStrategy
+): Promise<ResolvePendingFileResult> {
+  const normalizedPath = depotPath.trim().replace(/#[0-9]+$/, '')
+  if (!normalizedPath.startsWith('//')) {
+    throw pluginError('invalid_params', 'A depot file path is required to resolve a pending file.')
+  }
+  const flag = RESOLVE_STRATEGY_FLAGS[strategy]
+  if (!flag) {
+    throw pluginError('invalid_params', `Unsupported resolve strategy: ${String(strategy)}`)
+  }
+
+  const args = ['resolve', flag, '-c', changeId, normalizedPath]
+  const result = await runner(args, { cwd, timeoutMs: 120000 })
+  const output = resolvePreviewText(result)
+  if (result.code !== 0 && !isNoResolveMessage(output)) {
+    throw commandFailure(args, result)
+  }
+
+  const checkArgs = ['resolve', '-n', '-c', changeId, normalizedPath]
+  const check = await runner(checkArgs, { cwd, timeoutMs: 120000 })
+  const checkText = resolvePreviewText(check)
+  if (check.code !== 0 && !isNoResolveMessage(checkText)) {
+    throw commandFailure(checkArgs, check)
+  }
+  const resolved = !checkText || isNoResolveMessage(checkText)
+  const remaining = await listPendingResolveTargets(runner, cwd, changeId)
+  const remainingUnresolved =
+    remaining.targets.length > 0 ||
+    (Boolean(remaining.text) && !isNoResolveMessage(remaining.text))
+  const remainingCount = remainingUnresolved
+    ? Math.max(1, remaining.targets.length)
+    : 0
+
+  return {
+    workspaceId,
+    changeId,
+    depotPath: normalizedPath,
+    strategy,
+    resolved,
+    remainingCount,
+    clean: !remainingUnresolved,
+    output
   }
 }
 
@@ -2066,6 +2415,33 @@ export class OrcaP4Service implements P4Service {
     }
   }
 
+  async listPendingResolves(input: {
+    workspaceId: string
+    changeId: string
+  }): Promise<PendingResolvesResult> {
+    const workspace = await this.resolveWorkspace(input.workspaceId)
+    const runner = await this.runner()
+    return collectPendingResolves(runner, workspace.path, workspace.id, input.changeId)
+  }
+
+  async resolvePendingFile(input: {
+    workspaceId: string
+    changeId: string
+    depotPath: string
+    strategy: PendingResolveStrategy
+  }): Promise<ResolvePendingFileResult> {
+    const workspace = await this.resolveWorkspace(input.workspaceId)
+    const runner = await this.runner()
+    return resolvePendingFileWithRunner(
+      runner,
+      workspace.path,
+      workspace.id,
+      input.changeId,
+      input.depotPath,
+      input.strategy
+    )
+  }
+
   async submitChange(input: {
     workspaceId: string
     changeId: string
@@ -2091,7 +2467,7 @@ export class OrcaP4Service implements P4Service {
     }
 
     const runner = await this.runner()
-    await resolvePendingMerges(runner, workspace.path, input.changeId)
+    await assertNoPendingResolves(runner, workspace.path, input.changeId)
     const editor = await createSubmitEditor(description)
     try {
       const result = await runner(

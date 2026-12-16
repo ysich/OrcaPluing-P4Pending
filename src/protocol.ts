@@ -9,7 +9,10 @@ import type {
   DeleteChangeResult,
   DiffSection,
   PendingDiff,
+  PendingResolveStrategy,
+  PendingResolvesResult,
   PendingSnapshot,
+  ResolvePendingFileResult,
   RevertAndSyncResult,
   RevertChangeResult,
   WorkspaceListResult
@@ -91,6 +94,21 @@ declare module 'orca' {
     'p4.pending.submit': {
       input: { workspaceId: string; changeId: string; description: string }
       output: { changeId: string; submittedChangeId: string; output: string }
+    }
+    /** Lists unresolved merges for a pending changelist with both sides of each difference. */
+    'p4.pending.resolves': {
+      input: { workspaceId: string; changeId: string }
+      output: PendingResolvesResult
+    }
+    /** Resolves one pending file by automatic merge, keeping yours, or accepting theirs. */
+    'p4.pending.resolve': {
+      input: {
+        workspaceId: string
+        changeId: string
+        depotPath: string
+        strategy: PendingResolveStrategy
+      }
+      output: ResolvePendingFileResult
     }
     /** Lists submitted changelists for the current P4 client/user. */
     'p4.history.list': {

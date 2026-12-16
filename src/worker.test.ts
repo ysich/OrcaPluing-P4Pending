@@ -4,10 +4,11 @@ import { pendingDiffFixture, pendingSnapshotFixture } from './fixtures'
 import { activateWith } from './worker'
 import type { P4Service } from './types'
 
-test('registers the list, diff, merge, open-file and submit handlers', async () => {
+test('registers the list, diff, merge, resolve, open-file and submit handlers', async () => {
   let openedPath = ''
   let submittedDescription = ''
   let revertedPaths: string[] = []
+  let resolvedStrategy = ''
   const service: P4Service = {
     listWorkspaces: async () => ({
       currentWorkspaceId: pendingSnapshotFixture.workspace.id,
@@ -87,6 +88,27 @@ test('registers the list, diff, merge, open-file and submit handlers', async () 
     submitChange: async ({ changeId, description }) => {
       submittedDescription = description
       return { changeId, submittedChangeId: changeId, output: 'Change 3820172 submitted.' }
+    },
+    listPendingResolves: async ({ workspaceId, changeId }) => ({
+      workspaceId,
+      changeId,
+      files: [],
+      clean: true,
+      truncated: false,
+      fetchedAt: pendingSnapshotFixture.fetchedAt
+    }),
+    resolvePendingFile: async ({ workspaceId, changeId, depotPath, strategy }) => {
+      resolvedStrategy = strategy
+      return {
+        workspaceId,
+        changeId,
+        depotPath,
+        strategy,
+        resolved: true,
+        remainingCount: 0,
+        clean: true,
+        output: 'resolved'
+      }
     },
     listHistory: async () => ({
       workspace: pendingSnapshotFixture.workspace,
@@ -255,6 +277,23 @@ test('registers the list, diff, merge, open-file and submit handlers', async () 
     }
   )
   assert.equal(submittedDescription, 'SeasonTask validation submit')
+  assert.equal(
+    (await worker.request('p4.pending.resolves', {
+      workspaceId: 'workspace-xgame',
+      changeId: '3820172'
+    })).clean,
+    true
+  )
+  assert.equal(
+    (await worker.request('p4.pending.resolve', {
+      workspaceId: 'workspace-xgame',
+      changeId: '3820172',
+      depotPath: '//paproj/trunk/a.cs',
+      strategy: 'yours'
+    })).resolved,
+    true
+  )
+  assert.equal(resolvedStrategy, 'yours')
   assert.equal((await worker.request('p4.history.list')).changes[0].id, '3820351')
   assert.equal(
     (await worker.request('p4.history.diff', {

@@ -30,6 +30,7 @@ const elements = {
   contextRevert: document.getElementById('context-revert'),
   contextDelete: document.getElementById('context-delete'),
   contextSubmit: document.getElementById('context-submit'),
+  contextResolve: document.getElementById('context-resolve'),
   contextCopy: document.getElementById('context-copy'),
   contextCopyLine: document.getElementById('context-copy-line'),
   contextCopyLineNumber: document.getElementById('context-copy-line-number'),
@@ -42,6 +43,24 @@ const elements = {
   submitError: document.getElementById('submit-error'),
   submitCancel: document.getElementById('submit-cancel'),
   submitConfirm: document.getElementById('submit-confirm'),
+  resolveModal: document.getElementById('resolve-modal'),
+  resolveCl: document.getElementById('resolve-cl'),
+  resolveCount: document.getElementById('resolve-count'),
+  resolveConflictCount: document.getElementById('resolve-conflict-count'),
+  resolveLoading: document.getElementById('resolve-loading'),
+  resolveEmpty: document.getElementById('resolve-empty'),
+  resolveFileList: document.getElementById('resolve-file-list'),
+  resolveTruncated: document.getElementById('resolve-truncated'),
+  resolveStatus: document.getElementById('resolve-status'),
+  resolveError: document.getElementById('resolve-error'),
+  resolveClose: document.getElementById('resolve-close'),
+  resolveRefresh: document.getElementById('resolve-refresh'),
+  resolveContinue: document.getElementById('resolve-continue'),
+  resolveDone: document.getElementById('resolve-done'),
+  resolveConfirmModal: document.getElementById('resolve-confirm-modal'),
+  resolveConfirmPath: document.getElementById('resolve-confirm-path'),
+  resolveConfirmCancel: document.getElementById('resolve-confirm-cancel'),
+  resolveConfirmSubmit: document.getElementById('resolve-confirm-submit'),
   mergeModal: document.getElementById('merge-modal'),
   mergeSourceCl: document.getElementById('merge-source-cl'),
   mergeSourceStream: document.getElementById('merge-source-stream'),
@@ -131,6 +150,17 @@ let selectedDiffLines = []
 let diffSelectionAnchor = null
 let submitTarget = null
 let submitBusy = false
+let resolveContext = null
+let resolveData = null
+let resolveLoading = false
+let resolveBusy = false
+let resolveDirty = false
+let resolveRequestId = 0
+let resolveExpanded = new Set()
+let resolveActiveAction = null
+let resolveStatusState = null
+let resolveErrorState = null
+let resolveConfirmFile = null
 let mergeTarget = null
 let mergeTargets = null
 let mergePreviewResult = null
@@ -148,6 +178,14 @@ let getLatestPendingRevertPaths = []
 function errorText(error) {
   if (!(error instanceof Error)) return String(error)
   return error.code ? `${error.message} (${error.code})` : error.message
+}
+
+function errorCode(error) {
+  if (error && typeof error === 'object') {
+    if (error.code === 'unresolved_merges') return 'unresolved_merges'
+    if (error.data?.requestCode === 'unresolved_merges') return 'unresolved_merges'
+  }
+  return /unresolved_merges/.test(errorText(error)) ? 'unresolved_merges' : ''
 }
 
 function firstLine(value) {
@@ -278,6 +316,11 @@ function showContextMenu(change, event, row, kind) {
   elements.contextSubmit.title = elements.contextSubmit.disabled
     ? 'Submit 只适用于非空 numbered pending changelist'
     : '编辑描述并提交该 changelist'
+  elements.contextResolve.hidden = kind !== 'pending'
+  elements.contextResolve.disabled = kind !== 'pending' || change.files.length === 0
+  elements.contextResolve.title = elements.contextResolve.disabled
+    ? 'Resolve merges 只适用于非空 pending changelist'
+    : '查看待解决合并的双方差异并选择解决方式'
   elements.contextMerge.hidden = kind !== 'history'
   elements.contextMerge.disabled = kind !== 'history'
   elements.contextRevert.hidden = kind !== 'pending'
@@ -309,6 +352,7 @@ function showDiffContextMenu(section, event) {
   contextTarget = { kind: 'diff', section, file, copyFilePath }
   elements.contextChangeLabel.textContent = section.displayPath || section.depotPath || 'Diff file'
   elements.contextSubmit.hidden = true
+  elements.contextResolve.hidden = true
   elements.contextCopy.hidden = true
   elements.contextMerge.hidden = true
   elements.contextRevert.hidden = true
@@ -387,6 +431,7 @@ function showDiffLineContextMenu(section, file, rows, row, event) {
   }
   elements.contextChangeLabel.textContent = reference
   elements.contextSubmit.hidden = true
+  elements.contextResolve.hidden = true
   elements.contextCopy.hidden = true
   elements.contextMerge.hidden = true
   elements.contextRevert.hidden = true
@@ -470,6 +515,524 @@ function closeSubmitModal() {
   if (submitBusy) return
   elements.submitModal.hidden = true
   submitTarget = null
+}
+
+function appendResolveEmptyMessage(container, message) {
+  const node = document.createElement('div')
+  node.className = 'resolve-diff-empty'
+  node.textContent = message
+  container.append(node)
+}
+
+function createResolveDiffPane(title, revisionLabel, diff, binary, emptyMessage) {
+  const pane = document.createElement('div')
+  pane.className = 'resolve-diff-pane'
+
+  const heading = document.createElement('div')
+  heading.className = 'resolve-diff-title'
+  const titleNode = document.createElement('span')
+  titleNode.textContent = title
+  const revisionNode = document.createElement('span')
+  revisionNode.textContent = revisionLabel
+  heading.append(titleNode, revisionNode)
+  pane.append(heading)
+
+  if (binary) {
+    appendResolveEmptyMessage(pane, '二进制文件，无法显示文本 diff。请选择保留本地修改或采用远端版本。')
+    return pane
+  }
+  if (!diff) {
+    appendResolveEmptyMessage(pane, emptyMessage)
+    return pane
+  }
+
+  const content = document.createElement('div')
+  content.className = 'diff-content resolve-diff-content'
+  appendDiffLines(content, diff, '')
+  pane.append(content)
+  return pane
+}
+
+function resolveFileKey(file) {
+  return file?.depotPath || file?.localPath || file?.displayPath || ''
+}
+
+function resolveChunkSummary(file) {
+  if (!file.hasChunkCounts) {
+    return file.binary ? '二进制文件：P4 未提供逐块文本统计。' : 'P4 未返回逐块冲突统计。'
+  }
+  return [
+    '你的改动 ' + file.yoursChunks + ' 处',
+    '远端改动 ' + file.theirsChunks + ' 处',
+    '双方一致 ' + file.bothChunks + ' 处',
+    '冲突 ' + file.conflictingChunks + ' 处'
+  ].join(' · ')
+}
+
+function isResolvingFile(file, strategy) {
+  return Boolean(
+    resolveBusy &&
+    resolveActiveAction &&
+    resolveActiveAction.depotPath === file.depotPath &&
+    resolveActiveAction.strategy === strategy
+  )
+}
+
+function renderResolveFileCard(file) {
+  const key = resolveFileKey(file)
+  const card = document.createElement('details')
+  card.className = 'resolve-file-card'
+  card.dataset.depotPath = file.depotPath || ''
+  card.open = resolveExpanded.has(key)
+  card.addEventListener('toggle', () => {
+    if (card.open) resolveExpanded.add(key)
+    else resolveExpanded.delete(key)
+  })
+
+  const summary = document.createElement('summary')
+  summary.className = 'resolve-file-summary'
+  const summaryCopy = document.createElement('div')
+  summaryCopy.className = 'resolve-file-summary-copy'
+  const pathNode = document.createElement('span')
+  pathNode.className = 'resolve-file-path'
+  pathNode.textContent = file.displayPath || file.depotPath || file.localPath || 'Pending file'
+  const subNode = document.createElement('span')
+  subNode.className = 'resolve-file-sub'
+  subNode.textContent = [
+    file.resolveAction,
+    file.action,
+    file.fileType
+  ].filter(Boolean).join(' · ') || 'pending resolve'
+  summaryCopy.append(pathNode, subNode)
+
+  const badges = document.createElement('span')
+  badges.className = 'resolve-file-badges'
+  if (file.hasConflicts) {
+    badges.append(createBadge('冲突 ' + file.conflictingChunks, 'warning'))
+  } else if (file.binary) {
+    badges.append(createBadge('二进制', 'warning'))
+  } else if (file.hasChunkCounts) {
+    badges.append(createBadge('可自动合并'))
+  } else {
+    badges.append(createBadge('需选择', 'warning'))
+  }
+  if (file.diffTruncated) badges.append(createBadge('Diff 截断', 'warning'))
+  summary.append(summaryCopy, badges)
+
+  const body = document.createElement('div')
+  body.className = 'resolve-file-body'
+
+  const meta = document.createElement('div')
+  meta.className = 'resolve-file-meta'
+  const localChip = document.createElement('span')
+  localChip.className = 'resolve-revision'
+  localChip.textContent = '本地 ' + (file.action || 'edit')
+  meta.append(localChip)
+  const baseChip = document.createElement('span')
+  baseChip.className = 'resolve-revision'
+  baseChip.textContent = '基线 ' + (file.baseRevision === null ? '未知' : '#' + file.baseRevision)
+  meta.append(baseChip)
+  const remoteChip = document.createElement('span')
+  remoteChip.className = 'resolve-revision'
+  remoteChip.textContent = '远端 ' + (file.sourceRevision === null ? '未知' : '#' + file.sourceRevision)
+  meta.append(remoteChip)
+  if (file.sourcePath && file.sourcePath !== file.depotPath) {
+    const sourceChip = document.createElement('span')
+    sourceChip.className = 'resolve-revision'
+    sourceChip.textContent = '来源 ' + file.sourcePath
+    meta.append(sourceChip)
+  }
+  body.append(meta)
+
+  const stats = document.createElement('div')
+  stats.className = 'resolve-chunk-stats'
+  stats.textContent = resolveChunkSummary(file)
+  body.append(stats)
+
+  if (file.hasConflicts) {
+    const conflictNote = document.createElement('div')
+    conflictNote.className = 'resolve-note warning'
+    conflictNote.textContent = file.binary
+      ? 'P4 报告 ' + file.conflictingChunks +
+        ' 处二进制冲突：该文件无法做文本自动合并，请选择保留本地修改或采用远端版本。'
+      : 'P4 检测到 ' + file.conflictingChunks +
+        ' 处重叠冲突：同一区域本地和远端都做了修改，自动合并会跳过此文件。请对比下面两边内容后选择解决方式。'
+    body.append(conflictNote)
+  } else if (!file.binary && file.hasChunkCounts) {
+    const mergeNote = document.createElement('div')
+    mergeNote.className = 'resolve-note'
+    mergeNote.textContent = '未检测到重叠冲突；自动合并通常会同时保留双方的修改。'
+    body.append(mergeNote)
+  }
+
+  if (file.note) {
+    const note = document.createElement('div')
+    note.className = 'resolve-note warning'
+    note.textContent = file.note
+    body.append(note)
+  }
+
+  if (file.hasConflicts && !file.binary) {
+    const manualNote = document.createElement('div')
+    manualNote.className = 'resolve-note'
+    manualNote.textContent =
+      '需要保留双方内容时：先点击“打开本地文件”手动合并并保存，再回来点击“保留本地修改”，即可标记为已解决。'
+    body.append(manualNote)
+  }
+
+  if (file.binary) {
+    const binaryNote = document.createElement('div')
+    binaryNote.className = 'resolve-note'
+    binaryNote.textContent = '二进制文件没有可读取的文本 diff；请直接选择下方的解决方式。'
+    body.append(binaryNote)
+  } else {
+    const diffs = document.createElement('div')
+    diffs.className = 'resolve-diffs'
+    const yoursRevision = file.baseRevision === null ? '本地' : '本地 vs #' + file.baseRevision
+    const theirsRevision =
+      file.sourceRevision === null
+        ? '远端'
+        : '#' + file.sourceRevision + ' vs ' + (file.baseRevision === null ? '?' : '#' + file.baseRevision)
+    const yoursEmpty = file.baseRevision === null
+      ? 'P4 未返回可用基线，无法展示这一侧 diff。'
+      : '这一侧没有相对基线的文本差异。'
+    const theirsEmpty =
+      file.sourceRevision === null || file.baseRevision === null
+        ? 'P4 未返回完整基线或来源版本，无法展示这一侧 diff。'
+        : '这一侧没有相对基线的文本差异。'
+    diffs.append(
+      createResolveDiffPane('你的修改（本地相对基线）', yoursRevision, file.yoursDiff, false, yoursEmpty),
+      createResolveDiffPane('远端修改（来源相对基线）', theirsRevision, file.theirsDiff, false, theirsEmpty)
+    )
+    body.append(diffs)
+  }
+
+  if (file.diffTruncated) {
+    const truncated = document.createElement('div')
+    truncated.className = 'hint'
+    truncated.textContent = '差异较大，两侧 diff 各截断到 24,000 个字符。'
+    body.append(truncated)
+  }
+
+  const actions = document.createElement('div')
+  actions.className = 'resolve-file-actions'
+
+  const openButton = document.createElement('button')
+  openButton.type = 'button'
+  openButton.className = 'modal-button'
+  openButton.textContent = '打开本地文件'
+  openButton.disabled = resolveBusy || !file.localPath || String(file.action || '').includes('delete')
+  openButton.title = openButton.disabled
+    ? '当前文件没有可打开的本地路径'
+    : '在 Orca 中打开本地文件进行手动合并'
+  openButton.addEventListener('click', () => void openResolveFile(file))
+  actions.append(openButton)
+
+  const autoButton = document.createElement('button')
+  autoButton.type = 'button'
+  autoButton.className = 'modal-button' + (file.hasConflicts ? '' : ' primary')
+  autoButton.textContent = isResolvingFile(file, 'auto')
+    ? '自动处理中…'
+    : file.binary ? 'P4 自动处理' : '自动合并（保留双方）'
+  autoButton.disabled = resolveBusy || file.hasConflicts
+  autoButton.title = file.hasConflicts
+    ? '存在重叠冲突，P4 自动合并会跳过此文件'
+    : '由 P4 自动合并；如发现冲突不会覆盖文件'
+  autoButton.setAttribute('aria-label', '自动解决 ' + (file.displayPath || file.depotPath))
+  autoButton.addEventListener('click', () => void applyResolveStrategy(file, 'auto'))
+  actions.append(autoButton)
+
+  const yoursButton = document.createElement('button')
+  yoursButton.type = 'button'
+  yoursButton.className = 'modal-button'
+  yoursButton.textContent = isResolvingFile(file, 'yours') ? '处理中…' : '保留本地修改'
+  yoursButton.disabled = resolveBusy
+  yoursButton.title = '保留当前工作区文件内容，并忽略此次远端合并'
+  yoursButton.setAttribute('aria-label', '保留 ' + (file.displayPath || file.depotPath) + ' 的本地修改')
+  yoursButton.addEventListener('click', () => void applyResolveStrategy(file, 'yours'))
+  actions.append(yoursButton)
+
+  const theirsButton = document.createElement('button')
+  theirsButton.type = 'button'
+  theirsButton.className = 'modal-button danger-outline'
+  theirsButton.textContent = isResolvingFile(file, 'theirs') ? '处理中…' : '采用远端版本'
+  theirsButton.disabled = resolveBusy
+  theirsButton.title = '用远端版本覆盖当前工作区文件，本地修改会丢失'
+  theirsButton.setAttribute('aria-label', '采用远端版本覆盖 ' + (file.displayPath || file.depotPath))
+  theirsButton.addEventListener('click', () => openResolveConfirm(file))
+  actions.append(theirsButton)
+
+  body.append(actions)
+  card.append(summary, body)
+  return card
+}
+
+function renderResolveModal() {
+  if (!resolveContext) return
+  const files = Array.isArray(resolveData?.files) ? resolveData.files : []
+  const clean = Boolean(resolveData?.clean)
+  const conflictCount = files.filter((file) => file.hasConflicts).length
+
+  elements.resolveCl.textContent = changeLabel(resolveContext.change)
+  elements.resolveCount.textContent = resolveLoading
+    ? '读取中…'
+    : resolveErrorState && !resolveData
+      ? '读取失败'
+      : files.length + ' 个待解决文件'
+  elements.resolveConflictCount.hidden = conflictCount === 0
+  elements.resolveConflictCount.textContent = conflictCount + ' 个文件有冲突'
+
+  elements.resolveLoading.hidden = !resolveLoading
+  elements.resolveError.hidden = !resolveErrorState
+  elements.resolveError.textContent = resolveErrorState || ''
+
+  elements.resolveFileList.replaceChildren()
+  if (!resolveLoading) {
+    for (const file of files) elements.resolveFileList.append(renderResolveFileCard(file))
+  }
+  elements.resolveFileList.hidden = resolveLoading || files.length === 0
+
+  const emptyVisible = !resolveLoading && !resolveErrorState && Boolean(resolveData) && files.length === 0
+  elements.resolveEmpty.hidden = !emptyVisible
+  if (emptyVisible) {
+    elements.resolveEmpty.textContent = clean
+      ? resolveContext.mode === 'submit'
+        ? '所有待解决合并已处理完成，可以继续提交。'
+        : '当前没有待解决的合并文件。'
+      : '没有可显示的待解决文件。'
+  }
+
+  elements.resolveTruncated.hidden = !resolveData?.truncated
+  if (resolveData?.truncated) {
+    elements.resolveTruncated.textContent =
+      '当前只显示前 ' + files.length + ' 个待解决文件；请处理完这一批后点击“重新检查”。'
+  }
+
+  let status = resolveErrorState ? null : resolveStatusState
+  if (!status && !resolveLoading && !resolveErrorState && clean) {
+    status = {
+      tone: 'success',
+      message: resolveContext.mode === 'submit'
+        ? '所有待解决合并已处理完成，可以继续提交。'
+        : '当前没有待解决的合并文件。'
+    }
+  }
+  elements.resolveStatus.hidden = !status
+  elements.resolveStatus.className = 'resolve-status callout' + (status?.tone ? ' ' + status.tone : '')
+  elements.resolveStatus.textContent = status?.message || ''
+
+  elements.resolveClose.disabled = resolveBusy
+  elements.resolveRefresh.disabled = resolveLoading || resolveBusy
+  elements.resolveRefresh.textContent = resolveLoading ? '检查中…' : '重新检查'
+  elements.resolveContinue.hidden = resolveContext.mode !== 'submit'
+  elements.resolveDone.hidden = resolveContext.mode !== 'manage'
+  const ready = clean && !resolveLoading && !resolveBusy && !resolveErrorState
+  elements.resolveContinue.disabled = !ready
+  elements.resolveDone.disabled = !ready
+}
+
+async function loadResolveData(options = {}) {
+  if (!resolveContext) return
+  const context = resolveContext
+  const requestId = resolveRequestId + 1
+  resolveRequestId = requestId
+  resolveLoading = true
+  resolveErrorState = null
+  if (!options.preserveStatus) resolveStatusState = null
+  renderResolveModal()
+
+  try {
+    const answer = await orca.plugin.request(
+      'p4.pending.resolves',
+      { workspaceId: context.workspaceId, changeId: context.change.id },
+      { timeoutMs: 180000 }
+    )
+    if (requestId !== resolveRequestId || resolveContext !== context) return
+    resolveLoading = false
+    resolveData = answer
+    const availableKeys = new Set((answer.files || []).map(resolveFileKey))
+    resolveExpanded = new Set(Array.from(resolveExpanded).filter((key) => availableKeys.has(key)))
+    if ((answer.files || []).length > 0 && resolveExpanded.size === 0) {
+      resolveExpanded.add(resolveFileKey(answer.files[0]))
+    }
+    renderResolveModal()
+  } catch (error) {
+    if (requestId !== resolveRequestId || resolveContext !== context) return
+    resolveLoading = false
+    resolveErrorState = errorText(error)
+    renderResolveModal()
+  }
+}
+
+function openResolveModal(change, mode, preloaded = null) {
+  if (!pendingSnapshot?.workspace?.id || !change) return
+  if (mode === 'submit' && (!submitTarget || submitTarget.id !== change.id)) return
+
+  resolveContext = {
+    change,
+    mode,
+    workspaceId: pendingSnapshot.workspace.id
+  }
+  resolveRequestId += 1
+  resolveDirty = false
+  resolveBusy = false
+  resolveLoading = false
+  resolveActiveAction = null
+  resolveStatusState = null
+  resolveErrorState = null
+  resolveConfirmFile = null
+  elements.resolveConfirmModal.hidden = true
+  resolveExpanded = new Set()
+  resolveData = preloaded && Array.isArray(preloaded.files) ? preloaded : null
+  if (resolveData?.files?.length) resolveExpanded.add(resolveFileKey(resolveData.files[0]))
+
+  elements.resolveModal.hidden = false
+  if (resolveData) renderResolveModal()
+  else void loadResolveData()
+
+  window.setTimeout(() => {
+    if (!elements.resolveModal.hidden) elements.resolveClose.focus()
+  }, 0)
+}
+
+function dismissResolveModal(options = {}) {
+  const shouldRefresh = Boolean(options.refresh && resolveDirty)
+  resolveRequestId += 1
+  elements.resolveModal.hidden = true
+  elements.resolveConfirmModal.hidden = true
+  resolveContext = null
+  resolveData = null
+  resolveLoading = false
+  resolveBusy = false
+  resolveDirty = false
+  resolveExpanded = new Set()
+  resolveActiveAction = null
+  resolveStatusState = null
+  resolveErrorState = null
+  resolveConfirmFile = null
+  if (shouldRefresh) void refreshPending()
+}
+
+function closeResolveModal() {
+  if (resolveBusy) return
+  if (!elements.resolveConfirmModal.hidden) return
+  dismissResolveModal({ refresh: true })
+}
+
+function openResolveConfirm(file) {
+  if (!resolveContext || resolveBusy) return
+  resolveConfirmFile = file
+  elements.resolveConfirmPath.textContent = file.localPath || file.displayPath || file.depotPath
+  elements.resolveConfirmSubmit.disabled = false
+  elements.resolveConfirmCancel.disabled = false
+  elements.resolveConfirmModal.hidden = false
+}
+
+function hideResolveConfirm() {
+  resolveConfirmFile = null
+  elements.resolveConfirmModal.hidden = true
+  elements.resolveConfirmSubmit.disabled = false
+  elements.resolveConfirmCancel.disabled = false
+}
+
+async function openResolveFile(file) {
+  if (!resolveContext) return
+  resolveErrorState = null
+  try {
+    await orca.plugin.request(
+      'p4.file.open',
+      { workspaceId: resolveContext.workspaceId, depotPath: file.depotPath },
+      { timeoutMs: 120000 }
+    )
+    showToast('已打开 ' + (file.displayPath || file.depotPath))
+  } catch (error) {
+    resolveErrorState = errorText(error)
+    renderResolveModal()
+  }
+}
+
+async function executeResolve(file, strategy) {
+  if (!resolveContext || resolveBusy) return
+  const context = resolveContext
+  resolveBusy = true
+  resolveActiveAction = { depotPath: file.depotPath, strategy }
+  resolveErrorState = null
+  resolveStatusState = null
+  renderResolveModal()
+
+  try {
+    const answer = await orca.plugin.request(
+      'p4.pending.resolve',
+      {
+        workspaceId: context.workspaceId,
+        changeId: context.change.id,
+        depotPath: file.depotPath,
+        strategy
+      },
+      { timeoutMs: 180000 }
+    )
+    if (resolveContext !== context) return
+    if (answer.resolved) {
+      resolveDirty = true
+      resolveStatusState = {
+        tone: 'success',
+        message: strategy === 'theirs'
+          ? '已采用远端版本覆盖本地文件，并将该文件标记为已解决。'
+          : strategy === 'yours'
+            ? '已保留本地文件内容，并将该文件标记为已解决。'
+            : '已完成自动合并（保留双方可安全合并的改动）。'
+      }
+    } else {
+      resolveStatusState = {
+        tone: 'warning',
+        message: strategy === 'auto'
+          ? 'P4 自动合并跳过了该文件：存在重叠冲突。请改选“保留本地修改”或“采用远端版本”；如需保留双方，请先打开本地文件手动合并。'
+          : 'P4 仍将该文件报告为待解决，请点击“重新检查”确认当前状态。'
+      }
+    }
+    resolveBusy = false
+    resolveActiveAction = null
+    await loadResolveData({ preserveStatus: true })
+  } catch (error) {
+    if (resolveContext !== context) return
+    resolveBusy = false
+    resolveActiveAction = null
+    resolveErrorState = errorText(error)
+    renderResolveModal()
+  }
+}
+
+async function applyResolveStrategy(file, strategy) {
+  if (!resolveContext || resolveBusy) return
+  if (strategy === 'theirs') {
+    openResolveConfirm(file)
+    return
+  }
+  await executeResolve(file, strategy)
+}
+
+async function confirmResolveTheirs() {
+  const file = resolveConfirmFile
+  if (!file || resolveBusy) return
+  hideResolveConfirm()
+  await executeResolve(file, 'theirs')
+}
+
+async function continueAfterResolve() {
+  if (!resolveContext || resolveContext.mode !== 'submit') return
+  if (resolveLoading || resolveBusy || !resolveData?.clean) return
+  const context = resolveContext
+  dismissResolveModal({ refresh: false })
+  if (submitTarget && submitTarget.id === context.change.id) {
+    await submitCurrentChange({ skipResolveCheck: true })
+  }
+}
+
+function completeResolveModal() {
+  if (!resolveContext || resolveContext.mode !== 'manage') return
+  if (resolveLoading || resolveBusy || !resolveData?.clean) return
+  dismissResolveModal({ refresh: true })
+  showToast('所有待解决合并已处理完成')
 }
 
 function showMergeError(message) {
@@ -911,6 +1474,7 @@ async function refreshWorkspaceOptions(preferredWorkspaceId = selectedWorkspaceI
 }
 
 function clearWorkspaceData() {
+  dismissResolveModal()
   pendingListRequestId += 1
   pendingDiffRequestId += 1
   resetPendingLazyDiffs()
@@ -1255,27 +1819,46 @@ async function revertSelectedAndSync(depotPaths) {
   }
 }
 
-async function submitCurrentChange() {
+async function submitCurrentChange(options = {}) {
   if (submitBusy || !pendingSnapshot || !submitTarget) return
   const target = submitTarget
+  const workspaceId = pendingSnapshot.workspace.id
   const description = elements.submitDescription.value.trim()
   if (!description) {
     showSubmitError('提交描述不能为空。')
     elements.submitDescription.focus()
     return
   }
+  const skipResolveCheck = Boolean(options.skipResolveCheck)
 
   submitBusy = true
   elements.submitError.hidden = true
   elements.submitConfirm.disabled = true
   elements.submitCancel.disabled = true
-  elements.submitConfirm.textContent = '提交中…'
+  elements.submitConfirm.textContent = skipResolveCheck ? '提交中…' : '检查合并…'
 
   try {
+    if (!skipResolveCheck) {
+      const resolves = await orca.plugin.request(
+        'p4.pending.resolves',
+        { workspaceId, changeId: target.id },
+        { timeoutMs: 180000 }
+      )
+      if ((resolves.files || []).length > 0) {
+        submitBusy = false
+        elements.submitConfirm.disabled = false
+        elements.submitCancel.disabled = false
+        elements.submitConfirm.textContent = '确认 Submit'
+        openResolveModal(target, 'submit', resolves)
+        return
+      }
+    }
+
+    elements.submitConfirm.textContent = '提交中…'
     const answer = await orca.plugin.request(
       'p4.pending.submit',
       {
-        workspaceId: pendingSnapshot.workspace.id,
+        workspaceId,
         changeId: target.id,
         description
       },
@@ -1289,6 +1872,22 @@ async function submitCurrentChange() {
     showToast(`✓ 已提交 CL ${answer.submittedChangeId}`)
     await refreshPending()
   } catch (error) {
+    if (errorCode(error) === 'unresolved_merges') {
+      try {
+        const resolves = await orca.plugin.request(
+          'p4.pending.resolves',
+          { workspaceId, changeId: target.id },
+          { timeoutMs: 180000 }
+        )
+        if ((resolves.files || []).length > 0) {
+          openResolveModal(target, 'submit', resolves)
+          return
+        }
+      } catch (previewError) {
+        showSubmitError(errorText(previewError))
+        return
+      }
+    }
     showSubmitError(errorText(error))
   } finally {
     submitBusy = false
@@ -1544,7 +2143,7 @@ function appendDiffLineBlock(container, items, action) {
 }
 
 function appendDiffLines(container, text, action = '') {
-  const lines = String(text || '').replace(/\r\n/g, '\n').split('\n')
+  const lines = String(text || '').replace(/\u0000/g, '').replace(/\r\n/g, '\n').split('\n')
   const fragment = document.createDocumentFragment()
   let pendingBlock = []
   let inHunk = false
@@ -2190,6 +2789,13 @@ elements.contextSubmit.addEventListener('click', () => {
     openSubmitModal(target.change)
   }
 })
+elements.contextResolve.addEventListener('click', () => {
+  const target = contextTarget
+  hideContextMenu()
+  if (target?.kind === 'pending' && !elements.contextResolve.disabled) {
+    void openResolveModal(target.change, 'manage')
+  }
+})
 elements.contextMerge.addEventListener('click', () => {
   const target = contextTarget
   hideContextMenu()
@@ -2265,6 +2871,18 @@ elements.getLatestFinalConfirm.addEventListener('click', (event) => {
   if (event.target === elements.getLatestFinalConfirm) hideGetLatestFinalConfirmation()
 })
 elements.submitCancel.addEventListener('click', closeSubmitModal)
+elements.resolveClose.addEventListener('click', closeResolveModal)
+elements.resolveRefresh.addEventListener('click', () => void loadResolveData())
+elements.resolveContinue.addEventListener('click', () => void continueAfterResolve())
+elements.resolveDone.addEventListener('click', completeResolveModal)
+elements.resolveModal.addEventListener('click', (event) => {
+  if (event.target === elements.resolveModal) closeResolveModal()
+})
+elements.resolveConfirmCancel.addEventListener('click', hideResolveConfirm)
+elements.resolveConfirmSubmit.addEventListener('click', () => void confirmResolveTheirs())
+elements.resolveConfirmModal.addEventListener('click', (event) => {
+  if (event.target === elements.resolveConfirmModal) hideResolveConfirm()
+})
 elements.mergeTargetStream.addEventListener('change', () => {
   const target = mergeTargets?.targets.find((item) => item.stream === elements.mergeTargetStream.value)
   elements.mergeTargetClient.value = target?.clients?.[0]?.client ?? ''
@@ -2302,6 +2920,14 @@ document.addEventListener('click', (event) => {
 })
 document.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape') return
+  if (!elements.resolveConfirmModal.hidden) {
+    hideResolveConfirm()
+    return
+  }
+  if (!elements.resolveModal.hidden) {
+    closeResolveModal()
+    return
+  }
   if (!elements.contextMenu.hidden) hideContextMenu()
   if (!elements.submitModal.hidden) closeSubmitModal()
   if (!elements.getLatestFinalConfirm.hidden) {

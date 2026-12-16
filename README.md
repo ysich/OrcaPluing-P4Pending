@@ -20,10 +20,11 @@ Orca sidebar plugin for browsing Perforce pending changelists in the current wor
 - Uses a compact CL title and a larger pending description for faster scanning.
 - Get Latest previews `p4 sync -s -n`, then runs `p4 sync -s` only after confirmation; local modifications are never force-overwritten.
 - Get Latest lists blocked local modifications with checkboxes, all selected by default, and shows the local pending changelist that owns each file (or `Not in pending CL`). The final destructive action opens a secondary confirmation modal that repeats the selected CL distribution. After confirmation, restoring selected files runs `p4 revert` + `p4 sync -f` and then automatically completes the remaining safe `p4 sync -s`; the restore is irreversible.
-- Right-click any pending row to open an actions menu: `Submit?`, `Revert changes...`, `Delete CL...`, or `Copy changelist number`. Reverting discards open files and deletes newly added files from the workspace. `Delete CL...` moves any open files to the Default changelist, then deletes the numbered changelist record without changing workspace file contents.
+- Right-click any pending row to open an actions menu: `Submit?`, `Resolve merges…`, `Revert changes...`, `Delete CL...`, or `Copy changelist number`. `Resolve merges…` lists unresolved merges even when you are not submitting yet. Reverting discards open files and deletes newly added files from the workspace. `Delete CL...` moves any open files to the Default changelist, then deletes the numbered changelist record without changing workspace file contents.
 - Right-click any submitted History row to preview and merge its exact CL into a direct child stream; the target client must be dedicated to that stream and clean.
 - Submit opens an editable, prefilled description and requires explicit confirmation before committing the whole changelist.
-- Before submitting, pending merges are previewed and safe non-conflicting merges are resolved with `p4 resolve -am -c <CL>`; remaining conflicts stop the submit with the unresolved file list.
+- Before submitting, pending merges are checked for the selected CL. If any exist, a conflict-resolution dialog shows each file with its P4 chunk counts and both sides of the change relative to the base revision (local vs. base and incoming vs. base). Text files show bounded unified diffs; binary files show a conflict notice instead of a fake text diff.
+- Resolve each file explicitly: `自动合并（保留双方）` runs `p4 resolve -am` (disabled when P4 reports an actual conflict), `保留本地修改` runs `p4 resolve -ay`, and `采用远端版本` runs `p4 resolve -at` after a secondary confirmation because it overwrites the workspace file. You can also open the local file, merge manually, save it, and choose keep-local to mark it resolved. Submit continues only after every file is resolved; a new merge that appears between resolution and submit reopens the dialog.
 - Right-click a pending diff section and choose `Open file` to open that file in Orca.
 - Handles text edits, added files, deleted files and binary-file summaries.
 
@@ -100,6 +101,7 @@ orca plugin open local.p4-pending --panel p4-pending
 - History pages 100 submitted changelists at a time and is capped at 500 per view.
 - Merge targets are direct child streams; the target client must be clean, the exact `@CL,CL` range is used, and unresolved merges stop before submit.
 - The initial changelist diff is capped at 80,000 characters; truncated pending files load individually when first expanded, with a separate 80,000-character cap per file.
+- Resolve previews show up to 50 files per pass and cap each side of the diff at 24,000 characters. If more files remain, resolve the current batch and click `重新检查`.
 - P4 commands are executed without a shell, using explicit argument arrays.
 - Submit uses a temporary `P4EDITOR` that replaces only the Description block in P4's own submit spec, preserving the Files section. The description is passed through a base64 environment variable, avoiding command-line charset conversion.
 - The default changelist cannot be submitted by this flow because it has no numbered submit spec. Create a numbered changelist first.

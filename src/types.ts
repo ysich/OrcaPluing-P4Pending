@@ -67,6 +67,52 @@ export type PendingSubmitResult = {
   output: string
 }
 
+export type PendingResolveStrategy = 'auto' | 'yours' | 'theirs'
+
+export type PendingResolveFile = {
+  depotPath: string
+  localPath: string
+  displayPath: string
+  action: string
+  fileType: string
+  binary: boolean
+  resolveAction: string
+  sourcePath: string | null
+  sourceRevision: number | null
+  basePath: string | null
+  baseRevision: number | null
+  yoursChunks: number
+  theirsChunks: number
+  bothChunks: number
+  conflictingChunks: number
+  hasConflicts: boolean
+  hasChunkCounts: boolean
+  yoursDiff: string
+  theirsDiff: string
+  diffTruncated: boolean
+  note: string | null
+}
+
+export type PendingResolvesResult = {
+  workspaceId: string
+  changeId: string
+  files: PendingResolveFile[]
+  clean: boolean
+  truncated: boolean
+  fetchedAt: number
+}
+
+export type ResolvePendingFileResult = {
+  workspaceId: string
+  changeId: string
+  depotPath: string
+  strategy: PendingResolveStrategy
+  resolved: boolean
+  remainingCount: number
+  clean: boolean
+  output: string
+}
+
 export type DeleteChangeResult = {
   workspaceId: string
   changeId: string
@@ -225,6 +271,16 @@ export type P4Service = {
     changeId: string
     description: string
   }): Promise<PendingSubmitResult>
+  listPendingResolves(input: {
+    workspaceId: string
+    changeId: string
+  }): Promise<PendingResolvesResult>
+  resolvePendingFile(input: {
+    workspaceId: string
+    changeId: string
+    depotPath: string
+    strategy: PendingResolveStrategy
+  }): Promise<ResolvePendingFileResult>
   getLatest(input: { workspaceId: string; dryRun: boolean }): Promise<GetLatestResult>
   revertAndSync(input: { workspaceId: string; depotPaths: string[] }): Promise<RevertAndSyncResult>
 }

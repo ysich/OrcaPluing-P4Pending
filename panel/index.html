@@ -69,6 +69,10 @@
         <span>Submit…</span>
         <span class="context-menu-hint">编辑提交描述</span>
       </button>
+      <button id="context-resolve" class="context-menu-item" type="button" role="menuitem" hidden>
+        <span>Resolve merges…</span>
+        <span class="context-menu-hint">查看冲突并选择解决方式</span>
+      </button>
       <button id="context-merge" class="context-menu-item" type="button" role="menuitem" hidden>Merge to branch...</button>
       <button id="context-revert" class="context-menu-item" type="button" role="menuitem" hidden>Revert changes...</button>
       <button id="context-delete" class="context-menu-item" type="button" role="menuitem" hidden>Delete CL...</button>
@@ -137,7 +141,7 @@
           <span id="submit-file-count" class="badge"></span>
         </div>
         <div class="modal-warning">提交后不可撤销，会提交该 CL 内的全部文件。</div>
-        <div class="hint">提交前会自动 resolve 可安全合并的 pending merge；存在冲突时会停止提交并提示。</div>
+        <div class="hint">Submit 前会先检查待解决合并；有冲突时会展示双方改动，由你选择保留本地、采用远端或自动合并。</div>
         <label class="modal-label" for="submit-description">提交描述</label>
         <textarea id="submit-description" class="modal-textarea" rows="6" maxlength="4000"></textarea>
         <div id="submit-error" class="callout danger" role="alert" hidden></div>
@@ -146,6 +150,45 @@
           <button id="submit-confirm" class="modal-button danger" type="submit">确认 Submit</button>
         </div>
       </form>
+    </div>
+
+    <div id="resolve-modal" class="modal-backdrop resolve-backdrop" hidden>
+      <div class="modal resolve-dialog" role="dialog" aria-modal="true" aria-labelledby="resolve-title">
+        <div id="resolve-title" class="modal-title">Resolve pending merges</div>
+        <div class="modal-meta">
+          <span id="resolve-cl" class="badge accent"></span>
+          <span id="resolve-count" class="badge"></span>
+          <span id="resolve-conflict-count" class="badge warning" hidden></span>
+        </div>
+        <div class="hint">以下文件在 Submit 前仍需 resolve。展开文件可对比“本地相对基线”和“远端相对基线”的改动，再选择解决方式。</div>
+        <div id="resolve-loading" class="resolve-loading" hidden>
+          <span class="spinner" aria-hidden="true"></span>
+          <span>正在读取冲突内容…</span>
+        </div>
+        <div id="resolve-empty" class="resolve-empty" hidden></div>
+        <div id="resolve-file-list" class="resolve-file-list" aria-label="待解决合并文件"></div>
+        <div id="resolve-truncated" class="hint resolve-truncated" hidden></div>
+        <div id="resolve-status" class="resolve-status callout" role="status" hidden></div>
+        <div id="resolve-error" class="callout danger" role="alert" hidden></div>
+        <div class="modal-actions">
+          <button id="resolve-close" class="modal-button" type="button">关闭</button>
+          <button id="resolve-refresh" class="modal-button" type="button">重新检查</button>
+          <button id="resolve-continue" class="modal-button danger" type="button" hidden disabled>继续提交</button>
+          <button id="resolve-done" class="modal-button" type="button" hidden disabled>完成</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="resolve-confirm-modal" class="modal-backdrop force-confirm-backdrop" hidden>
+      <div class="modal force-confirm-dialog" role="alertdialog" aria-modal="true" aria-labelledby="resolve-confirm-title">
+        <div id="resolve-confirm-title" class="modal-title">采用远端版本？</div>
+        <div class="modal-warning">将用远端版本覆盖当前工作区文件，文件中的本地修改会丢失，且此操作不可撤销。</div>
+        <div id="resolve-confirm-path" class="resolve-confirm-path"></div>
+        <div class="modal-actions">
+          <button id="resolve-confirm-cancel" class="modal-button" type="button">返回</button>
+          <button id="resolve-confirm-submit" class="modal-button danger" type="button">确认采用远端</button>
+        </div>
+      </div>
     </div>
 
     <div id="merge-modal" class="modal-backdrop" hidden>
