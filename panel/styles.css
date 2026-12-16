@@ -326,9 +326,36 @@ input {
   gap: 8px;
 }
 
+.change-meta.history-meta {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  column-gap: 8px;
+}
+
 .change-meta-author {
   font-size: 12px;
   font-weight: 650;
+}
+
+.history-meta .change-meta-author {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.history-meta .change-meta-date {
+  justify-self: end;
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.history-meta .copy-hint {
+  justify-self: end;
+  min-width: 4em;
+  text-align: right;
 }
 
 .copy-hint {

@@ -2067,21 +2067,25 @@ function renderChanges() {
 
     const meta = document.createElement('div')
     meta.className = 'change-meta'
-    const metaLead = document.createElement('span')
     const dateText = change.date || (kind === 'pending' ? 'Pending' : 'Submitted')
-    if (kind === 'history' && change.user) {
-      const author = document.createElement('span')
-      author.className = 'change-meta-author'
-      author.textContent = change.user
-      metaLead.append(author, ' \u00b7 ')
-    }
     const date = document.createElement('span')
+    date.className = 'change-meta-date'
     date.textContent = dateText
-    metaLead.append(date)
     const hint = document.createElement('span')
     hint.className = 'copy-hint'
     hint.textContent = '右键菜单'
-    meta.append(metaLead, hint)
+    if (kind === 'history') {
+      meta.classList.add('history-meta')
+      const author = document.createElement('span')
+      author.className = 'change-meta-author'
+      author.textContent = change.user || 'Unknown'
+      if (change.user) author.title = change.user
+      meta.append(author, date, hint)
+    } else {
+      const metaLead = document.createElement('span')
+      metaLead.append(date)
+      meta.append(metaLead, hint)
+    }
 
     row.append(title, description, meta)
     row.addEventListener('click', () => void chooseChange(change.id))
