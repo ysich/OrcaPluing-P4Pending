@@ -15,6 +15,7 @@ import type {
   ResolvePendingFileResult,
   RevertAndSyncResult,
   RevertChangeResult,
+  RevertFileResult,
   WorkspaceListResult
 } from './types'
 
@@ -79,6 +80,11 @@ declare module 'orca' {
     'p4.pending.revert': {
       input: { workspaceId: string; changeId: string }
       output: RevertChangeResult
+    }
+    /** Reverts one opened file from a pending changelist without touching other files. */
+    'p4.pending.revertFile': {
+      input: { workspaceId: string; changeId: string; depotPath: string }
+      output: RevertFileResult
     }
     /** Deletes an empty numbered pending changelist without touching workspace files. */
     'p4.pending.delete': {

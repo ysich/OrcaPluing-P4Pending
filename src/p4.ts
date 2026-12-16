@@ -30,6 +30,7 @@ import type {
   ResolvePendingFileResult,
   RevertAndSyncResult,
   RevertChangeResult,
+  RevertFileResult,
   WorkspaceListResult
 } from './types'
 
@@ -612,6 +613,42 @@ export function buildRevertArgs(changeId: string, depotPaths: readonly string[])
     ? 'default'
     : changeId.trim().replace(/^change\s+/i, '')
   return ['revert', '-w', '-c', normalized, ...depotPaths]
+}
+
+export async function revertPendingFileWithRunner(
+  runner: P4Runner,
+  cwd: string,
+  workspaceId: string,
+  change: PendingChange,
+  depotPath: string
+): Promise<RevertFileResult> {
+  const normalizedPath = depotPath.trim().replace(/#[0-9]+$/, '')
+  if (!normalizedPath.startsWith('//')) {
+    throw pluginError('invalid_params', 'A depot file path is required to revert a pending file.')
+  }
+  const file = change.files.find((item) => item.depotPath === normalizedPath)
+  if (!file) {
+    throw pluginError(
+      'invalid_params',
+      `File ${normalizedPath} is not open in pending changelist ${change.id}.`
+    )
+  }
+
+  const args = buildRevertArgs(change.id, [file.depotPath])
+  const result = await runner(args, { cwd, timeoutMs: 60000 })
+  const output = [result.stdout, result.stderr].filter((part) => part.trim()).join('\n').trim()
+  if (result.code !== 0) throw commandFailure(args, result)
+  const revertedCount = normalizeNewlines(result.stdout)
+    .split('\n')
+    .filter((line) => /^\/\/.+#\d+\s+-\s+/.test(line.trim())).length
+
+  return {
+    workspaceId,
+    changeId: change.id,
+    depotPath: file.depotPath,
+    revertedCount,
+    output
+  }
 }
 
 export function buildHistoryChangesArgs(limit: number): string[] {
@@ -2001,6 +2038,30 @@ export class OrcaP4Service implements P4Service {
       revertedCount,
       output: output.filter((part) => part.trim()).join('\n').trim()
     }
+  }
+
+  async revertFile(input: {
+    workspaceId: string
+    changeId: string
+    depotPath: string
+  }): Promise<RevertFileResult> {
+    const workspace = await this.resolveWorkspace(input.workspaceId)
+    const snapshot = await this.scanWorkspace(workspace)
+    const change = snapshot.changes.find((item) => item.id === input.changeId)
+    if (!change) {
+      throw pluginError('invalid_params', `Pending changelist ${input.changeId} was not found.`)
+    }
+    if (change.files.length === 0) {
+      throw pluginError('action_failed', `Pending changelist ${input.changeId} has no open files.`)
+    }
+    const runner = await this.runner()
+    return revertPendingFileWithRunner(
+      runner,
+      workspace.path,
+      workspace.id,
+      change,
+      input.depotPath
+    )
   }
 
   async listMergeTargets(input: {

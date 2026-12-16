@@ -25,7 +25,7 @@ Orca sidebar plugin for browsing Perforce pending changelists in the current wor
 - Submit opens an editable, prefilled description and requires explicit confirmation before committing the whole changelist.
 - Before submitting, pending merges are checked for the selected CL. If any exist, a conflict-resolution dialog shows each file with its P4 chunk counts and both sides of the change relative to the base revision (local vs. base and incoming vs. base). Text files show bounded unified diffs; binary files show a conflict notice instead of a fake text diff.
 - Resolve each file explicitly: `自动合并（保留双方）` runs `p4 resolve -am` (disabled when P4 reports an actual conflict), `保留本地修改` runs `p4 resolve -ay`, and `采用远端版本` runs `p4 resolve -at` after a secondary confirmation because it overwrites the workspace file. You can also open the local file, merge manually, save it, and choose keep-local to mark it resolved. Right-click a file header in this dialog to copy the file name (for example `ChatWindow.prefab`). Submit continues only after every file is resolved; a new merge that appears between resolution and submit reopens the dialog.
-- Right-click a pending diff section and choose `Open file` to open that file in Orca.
+- Right-click a pending diff section or diff line to open the file in Orca, copy its path or selected line content, or choose `Revert file...` to discard only that file's local changes and remove it from the CL. Added files are deleted from the workspace; other files in the changelist are unchanged.
 - Handles text edits, added files, deleted files and binary-file summaries.
 
 ## Install

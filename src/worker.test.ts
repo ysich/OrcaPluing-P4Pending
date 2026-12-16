@@ -4,10 +4,11 @@ import { pendingDiffFixture, pendingSnapshotFixture } from './fixtures'
 import { activateWith } from './worker'
 import type { P4Service } from './types'
 
-test('registers the list, diff, merge, resolve, open-file and submit handlers', async () => {
+test('registers the list, diff, merge, resolve, file-revert, open-file and submit handlers', async () => {
   let openedPath = ''
   let submittedDescription = ''
   let revertedPaths: string[] = []
+  let revertedFilePath = ''
   let resolvedStrategy = ''
   const service: P4Service = {
     listWorkspaces: async () => ({
@@ -32,6 +33,16 @@ test('registers the list, diff, merge, resolve, open-file and submit handlers', 
       revertedCount: 1,
       output: 'reverted'
     }),
+    revertFile: async ({ workspaceId, changeId, depotPath }) => {
+      revertedFilePath = depotPath
+      return {
+        workspaceId,
+        changeId,
+        depotPath,
+        revertedCount: 1,
+        output: 'reverted file'
+      }
+    },
     deleteChange: async ({ workspaceId, changeId }) => ({
       workspaceId,
       changeId,
@@ -209,6 +220,20 @@ test('registers the list, diff, merge, resolve, open-file and submit handlers', 
       })
     ).revertedCount,
     1
+  )
+  assert.equal(
+    (
+      await worker.request('p4.pending.revertFile', {
+        workspaceId: 'workspace-xgame',
+        changeId: '3820172',
+        depotPath: '//paproj/trunk/Assets/Scripts/App/MainCity/Activity/Activity.SeasonTask.cs'
+      })
+    ).revertedCount,
+    1
+  )
+  assert.equal(
+    revertedFilePath,
+    '//paproj/trunk/Assets/Scripts/App/MainCity/Activity/Activity.SeasonTask.cs'
   )
   assert.equal(
     (

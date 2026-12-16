@@ -21,6 +21,7 @@ const elements = {
   diffDividerLabel: document.getElementById('diff-divider-label'),
   diff: document.getElementById('diff'),
   contextOpenFile: document.getElementById('context-open-file'),
+  contextRevertFile: document.getElementById('context-revert-file'),
   detailHint: document.getElementById('detail-hint'),
   loading: document.getElementById('loading'),
   copyTip: document.getElementById('copy-tip'),
@@ -79,6 +80,8 @@ const elements = {
   mergePreviewButton: document.getElementById('merge-preview-button'),
   mergeConfirm: document.getElementById('merge-confirm'),
   revertModal: document.getElementById('revert-modal'),
+  revertTitle: document.getElementById('revert-title'),
+  revertWarning: document.getElementById('revert-warning'),
   revertCl: document.getElementById('revert-cl'),
   revertFileCount: document.getElementById('revert-file-count'),
   revertDescription: document.getElementById('revert-description'),
@@ -167,6 +170,7 @@ let mergeTargets = null
 let mergePreviewResult = null
 let mergeBusy = false
 let revertTarget = null
+let revertFileTarget = null
 let revertBusy = false
 let deleteTarget = null
 let deleteBusy = false
@@ -313,6 +317,7 @@ function showContextMenu(change, event, row, kind) {
     : 'History · 可 Merge'
   elements.contextChangeLabel.textContent = `${changeLabel(change)} · ${suffix}`
   elements.contextOpenFile.hidden = true
+  elements.contextRevertFile.hidden = true
   elements.contextCopy.hidden = false
   elements.contextCopyLine.hidden = true
   elements.contextCopyLineNumber.hidden = true
@@ -351,20 +356,45 @@ function diffCopyFilePath(section, file) {
   return file?.localPath || section.depotPath || section.displayPath || ''
 }
 
+function pendingChangeForDiff() {
+  if (activeTab !== 'pending') return null
+  const changeId = pendingDiff?.changeId || pendingSelectedId
+  return pendingSnapshot?.changes.find((item) => item.id === changeId) ?? null
+}
+
+function diffRevertFile(section, file) {
+  if (file) return file
+  if (!section?.depotPath) return null
+  return {
+    depotPath: section.depotPath,
+    displayPath: section.displayPath || section.depotPath,
+    localPath: '',
+    action: section.action || 'edit',
+    fileType: section.fileType || '',
+    isBinary: false
+  }
+}
+
 function showDiffContextMenu(section, event) {
   const file = activeDiff()?.files.find((item) => item.depotPath === section.depotPath)
   const copyFilePath = diffCopyFilePath(section, file)
+  const change = pendingChangeForDiff()
+  const revertFile = activeTab === 'pending' ? diffRevertFile(section, file) : null
   const canOpen =
     activeTab === 'pending' &&
     Boolean(file?.localPath) &&
     !section.action.toLowerCase().includes('delete')
-  contextTarget = { kind: 'diff', section, file, copyFilePath }
+  const canRevertFile = activeTab === 'pending' && Boolean(change && revertFile)
+  contextTarget = { kind: 'diff', section, file, change, revertFile, copyFilePath }
   elements.contextChangeLabel.textContent = section.displayPath || section.depotPath || 'Diff file'
   elements.contextSubmit.hidden = true
   elements.contextResolve.hidden = true
   elements.contextCopy.hidden = true
   elements.contextMerge.hidden = true
   elements.contextRevert.hidden = true
+  elements.contextRevertFile.hidden = activeTab !== 'pending'
+  elements.contextRevertFile.disabled = !canRevertFile
+  elements.contextRevertFile.title = activeTab === 'pending' ? '仅放弃该文件的本地修改' : ''
   elements.contextCopyLine.hidden = true
   elements.contextDelete.hidden = true
   elements.contextCopyLineNumber.hidden = true
@@ -431,10 +461,15 @@ function clearDiffLineSelection() {
 function showDiffLineContextMenu(section, file, rows, row, event) {
   const reference = formatDiffLineReference(section, rows)
   const copyFilePath = diffCopyFilePath(section, file)
+  const change = pendingChangeForDiff()
+  const revertFile = activeTab === 'pending' ? diffRevertFile(section, file) : null
+  const canRevertFile = activeTab === 'pending' && Boolean(change && revertFile)
   contextTarget = {
     kind: 'diff-line',
     section,
     file,
+    change,
+    revertFile,
     row,
     rows,
     lineNumber: reference,
@@ -446,6 +481,9 @@ function showDiffLineContextMenu(section, file, rows, row, event) {
   elements.contextCopy.hidden = true
   elements.contextMerge.hidden = true
   elements.contextRevert.hidden = true
+  elements.contextRevertFile.hidden = activeTab !== 'pending'
+  elements.contextRevertFile.disabled = !canRevertFile
+  elements.contextRevertFile.title = activeTab === 'pending' ? '仅放弃该文件的本地修改' : ''
   elements.contextCopyLine.hidden = false
   elements.contextDelete.hidden = true
   elements.contextCopyLineNumber.hidden = !diffLineNumbers(rows)
@@ -479,6 +517,7 @@ function showResolveFileContextMenu(file, event) {
   elements.contextRevert.hidden = true
   elements.contextDelete.hidden = true
   elements.contextOpenFile.hidden = true
+  elements.contextRevertFile.hidden = true
   elements.contextCopy.hidden = true
   elements.contextCopyLine.hidden = true
   elements.contextCopyLineNumber.hidden = true
@@ -1328,32 +1367,43 @@ async function commitSelectedMerge() {
   }
 }
 
-function openRevertModal(change) {
+function openRevertModal(change, file = null) {
   if (activeTab !== 'pending' || !change || change.files.length === 0) return
+  const fileMode = Boolean(file)
+  const files = fileMode ? [file] : change.files
   revertTarget = change
+  revertFileTarget = fileMode ? file : null
   revertBusy = false
+  elements.revertTitle.textContent = fileMode ? 'Revert file' : 'Revert changelist'
+  elements.revertWarning.textContent = fileMode
+    ? 'This permanently discards local changes for this file and removes it from the changelist. Added files are deleted from the workspace. This cannot be undone.'
+    : 'This permanently discards all local changes in this changelist. Added files are deleted from the workspace. This cannot be undone.'
   elements.revertCl.textContent = changeLabel(change)
-  elements.revertFileCount.textContent = String(change.files.length) + ' files'
+  elements.revertFileCount.textContent = fileMode
+    ? '1 file'
+    : String(change.files.length) + ' files'
   elements.revertDescription.textContent = change.description || ''
   elements.revertFileList.replaceChildren()
-  const previewFiles = change.files.slice(0, 100)
-  for (const file of previewFiles) {
+  const previewFiles = files.slice(0, 100)
+  for (const item of previewFiles) {
     const row = document.createElement('div')
     row.className = 'merge-file-row'
-    row.textContent = file.displayPath || file.depotPath
+    row.textContent = item.displayPath || item.depotPath
     elements.revertFileList.append(row)
   }
-  if (change.files.length > previewFiles.length) {
+  if (files.length > previewFiles.length) {
     const more = document.createElement('div')
     more.className = 'merge-file-row'
-    more.textContent = '... and ' + String(change.files.length - previewFiles.length) + ' more files'
+    more.textContent = '... and ' + String(files.length - previewFiles.length) + ' more files'
     elements.revertFileList.append(more)
   }
   elements.revertError.textContent = ''
   elements.revertError.hidden = true
   elements.revertCancel.disabled = false
   elements.revertConfirm.disabled = false
-  elements.revertConfirm.textContent = 'Confirm Revert (' + String(change.files.length) + ')'
+  elements.revertConfirm.textContent = fileMode
+    ? 'Confirm Revert File'
+    : 'Confirm Revert (' + String(change.files.length) + ')'
   elements.revertModal.hidden = false
 }
 
@@ -1361,11 +1411,14 @@ function closeRevertModal() {
   if (revertBusy) return
   elements.revertModal.hidden = true
   revertTarget = null
+  revertFileTarget = null
 }
 
 async function confirmRevertChange() {
   if (revertBusy || !revertTarget || !pendingSnapshot?.workspace?.id) return
   const target = revertTarget
+  const fileTarget = revertFileTarget
+  const workspaceId = pendingSnapshot.workspace.id
   revertBusy = true
   elements.revertError.hidden = true
   elements.revertCancel.disabled = true
@@ -1373,14 +1426,34 @@ async function confirmRevertChange() {
   elements.revertConfirm.textContent = 'Reverting...'
 
   try {
-    const answer = await orca.plugin.request(
-      'p4.pending.revert',
-      { workspaceId: pendingSnapshot.workspace.id, changeId: target.id },
-      { timeoutMs: 120000 }
-    )
+    let toastMessage = ''
+    if (fileTarget) {
+      await orca.plugin.request(
+        'p4.pending.revertFile',
+        {
+          workspaceId,
+          changeId: target.id,
+          depotPath: fileTarget.depotPath
+        },
+        { timeoutMs: 60000 }
+      )
+      toastMessage =
+        'Reverted ' +
+        (fileNameFromPath(fileTarget.displayPath || fileTarget.depotPath) || fileTarget.depotPath) +
+        ' from ' +
+        changeLabel(target)
+    } else {
+      const answer = await orca.plugin.request(
+        'p4.pending.revert',
+        { workspaceId, changeId: target.id },
+        { timeoutMs: 120000 }
+      )
+      toastMessage = 'Reverted ' + String(answer.revertedCount) + ' files from ' + changeLabel(target)
+    }
     elements.revertModal.hidden = true
     revertTarget = null
-    showToast('Reverted ' + String(answer.revertedCount) + ' files from ' + changeLabel(target))
+    revertFileTarget = null
+    showToast(toastMessage)
     pendingSnapshot = null
     pendingDiff = null
     pendingSelectedId = null
@@ -1397,7 +1470,11 @@ async function confirmRevertChange() {
     if (!elements.revertModal.hidden) {
       elements.revertCancel.disabled = false
       elements.revertConfirm.disabled = false
-      elements.revertConfirm.textContent = 'Confirm Revert'
+      elements.revertConfirm.textContent = revertFileTarget
+        ? 'Confirm Revert File'
+        : revertTarget
+          ? 'Confirm Revert (' + String(revertTarget.files.length) + ')'
+          : 'Confirm Revert'
     }
   }
 }
@@ -2876,6 +2953,18 @@ elements.contextOpenFile.addEventListener('click', () => {
   hideContextMenu()
   if ((target?.kind === 'diff' || target?.kind === 'diff-line') && target.file && !elements.contextOpenFile.disabled) {
     void openFile(target.file.depotPath)
+  }
+})
+elements.contextRevertFile.addEventListener('click', () => {
+  const target = contextTarget
+  hideContextMenu()
+  if (
+    (target?.kind === 'diff' || target?.kind === 'diff-line') &&
+    !elements.contextRevertFile.disabled &&
+    target.change &&
+    target.revertFile
+  ) {
+    openRevertModal(target.change, target.revertFile)
   }
 })
 elements.contextCopy.addEventListener('click', (event) => {

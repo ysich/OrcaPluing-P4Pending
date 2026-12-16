@@ -8,6 +8,7 @@ import {
   buildHistoryChangesArgs,
   buildRevertArgs,
   buildReopenToDefaultArgs,
+  revertPendingFileWithRunner,
   buildUnifiedDiff,
   buildFileDiff,
   createExecP4Runner,
@@ -224,6 +225,69 @@ test('builds a safe revert command scoped to the selected changelist', () => {
     'default',
     '//depot/a.cs'
   ])
+})
+
+test('reverts exactly one validated file from a pending changelist', async () => {
+  const change: PendingChange = {
+    id: '3820172',
+    description: 'Single-file revert validation',
+    user: 'sichengye',
+    client: 'client',
+    date: '2026/12/16',
+    isDefault: false,
+    files: [
+      {
+        depotPath: '//depot/a.cs',
+        localPath: 'D:\\xgame_new\\a.cs',
+        displayPath: 'a.cs',
+        action: 'edit',
+        fileType: 'text',
+        isBinary: false
+      },
+      {
+        depotPath: '//depot/b.cs',
+        localPath: 'D:\\xgame_new\\b.cs',
+        displayPath: 'b.cs',
+        action: 'edit',
+        fileType: 'text',
+        isBinary: false
+      }
+    ]
+  }
+  const calls: string[][] = []
+  const runner: P4Runner = async (args) => {
+    calls.push([...args])
+    return { code: 0, stdout: '//depot/a.cs#2 - was edit, reverted\n', stderr: '' }
+  }
+
+  const result = await revertPendingFileWithRunner(
+    runner,
+    'D:\\xgame_new',
+    'workspace-xgame',
+    change,
+    '//depot/a.cs#2'
+  )
+  assert.deepEqual(calls, [['revert', '-w', '-c', '3820172', '//depot/a.cs']])
+  assert.equal(result.workspaceId, 'workspace-xgame')
+  assert.equal(result.changeId, '3820172')
+  assert.equal(result.depotPath, '//depot/a.cs')
+  assert.equal(result.revertedCount, 1)
+
+  let code = ''
+  try {
+    await revertPendingFileWithRunner(
+      runner,
+      'D:\\xgame_new',
+      'workspace-xgame',
+      change,
+      '//depot/not-in-cl.cs'
+    )
+  } catch (error) {
+    const value = (error as { code?: unknown } | null)?.code
+    code = typeof value === 'string' ? value : ''
+  }
+  assert.equal(code, 'invalid_params')
+  assert.equal(calls.length, 1)
 })
 
 test('parses pending resolve targets and P4 merge summary details', () => {
