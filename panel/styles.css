@@ -307,6 +307,15 @@ input {
   opacity: 0.78;
 }
 
+.change-item.current .change-meta.history-meta {
+  opacity: 1;
+}
+
+.change-item.current .history-meta .change-meta-author,
+.change-item.current .history-meta .copy-hint {
+  opacity: 0.78;
+}
+
 .change-description {
   color: var(--orca-foreground);
   font-size: 14px;
@@ -347,9 +356,15 @@ input {
 
 .history-meta .change-meta-date {
   justify-self: end;
+  color: #000000;
+  opacity: 1;
   text-align: right;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
+}
+
+html.dark .history-meta .change-meta-date {
+  color: var(--orca-foreground);
 }
 
 .history-meta .copy-hint {
