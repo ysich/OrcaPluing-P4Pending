@@ -615,7 +615,7 @@ export function buildRevertArgs(changeId: string, depotPaths: readonly string[])
 }
 
 export function buildHistoryChangesArgs(limit: number): string[] {
-  return ['changes', '-s', 'submitted', '-l', '-m', String(limit + 1), '...']
+  return ['changes', '-s', 'submitted', '-l', '-t', '-m', String(limit + 1), '...']
 }
 
 export function parseHistorySummaries(output: string): HistoryChange[] {
@@ -632,7 +632,7 @@ export function parseHistorySummaries(output: string): HistoryChange[] {
 
   for (const line of lines) {
     const match = line.match(
-      /^Change (\d+) on (\d{4}\/\d{2}\/\d{2}) by (\S+)(?: '(.*)')?$/
+      /^Change (\d+) on (\d{4}\/\d{2}\/\d{2}(?: \d{2}:\d{2}:\d{2})?) by (\S+)(?: '(.*)')?$/
     )
 
     if (match) {

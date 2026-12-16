@@ -458,6 +458,7 @@ test('lists history from all users in the current client view', () => {
     '-s',
     'submitted',
     '-l',
+    '-t',
     '-m',
     '101',
     '...'
@@ -467,7 +468,7 @@ test('lists history from all users in the current client view', () => {
 test('parses submitted history summaries and descriptions', () => {
   const summaries = parseHistorySummaries(
     [
-      'Change 3820351 on 2026/12/10 by user@client',
+      'Change 3820351 on 2026/12/10 15:07:17 by user@client',
       '',
       '\tSubmitted history item',
       '',
@@ -478,7 +479,9 @@ test('parses submitted history summaries and descriptions', () => {
   )
   assert.equal(summaries.length, 2)
   assert.equal(summaries[0].id, '3820351')
+  assert.equal(summaries[0].date, '2026/12/10 15:07:17')
   assert.equal(summaries[0].description, 'Submitted history item')
+  assert.equal(summaries[1].date, '2026/12/10')
 
   const described = parseDescribeDescription(
     [
