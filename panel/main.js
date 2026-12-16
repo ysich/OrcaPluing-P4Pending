@@ -35,6 +35,7 @@ const elements = {
   contextCopyLine: document.getElementById('context-copy-line'),
   contextCopyLineNumber: document.getElementById('context-copy-line-number'),
   contextCopyFilePath: document.getElementById('context-copy-file-path'),
+  contextCopyFileName: document.getElementById('context-copy-file-name'),
   submitModal: document.getElementById('submit-modal'),
   submitForm: document.getElementById('submit-form'),
   submitCl: document.getElementById('submit-cl'),
@@ -288,7 +289,13 @@ async function writeClipboard(value) {
 
 function hideContextMenu() {
   elements.contextMenu.hidden = true
+  elements.contextMenu.classList.remove('modal-context-menu')
   contextTarget = null
+}
+
+function fileNameFromPath(path) {
+  const value = String(path || '')
+  return value.split(/[\\/]/).filter(Boolean).pop() || value
 }
 
 function positionContextMenu(event) {
@@ -310,6 +317,8 @@ function showContextMenu(change, event, row, kind) {
   elements.contextCopyLine.hidden = true
   elements.contextCopyLineNumber.hidden = true
   elements.contextCopyFilePath.hidden = true
+  elements.contextCopyFileName.hidden = true
+  elements.contextMenu.classList.remove('modal-context-menu')
   elements.contextSubmit.hidden = kind !== 'pending'
   elements.contextSubmit.disabled =
     kind !== 'pending' || change.isDefault || change.files.length === 0
@@ -360,6 +369,8 @@ function showDiffContextMenu(section, event) {
   elements.contextDelete.hidden = true
   elements.contextCopyLineNumber.hidden = true
   elements.contextCopyFilePath.hidden = !copyFilePath
+  elements.contextCopyFileName.hidden = true
+  elements.contextMenu.classList.remove('modal-context-menu')
   elements.contextOpenFile.hidden = false
   elements.contextOpenFile.disabled = !canOpen
   elements.contextOpenFile.title = canOpen
@@ -439,6 +450,8 @@ function showDiffLineContextMenu(section, file, rows, row, event) {
   elements.contextDelete.hidden = true
   elements.contextCopyLineNumber.hidden = !diffLineNumbers(rows)
   elements.contextCopyFilePath.hidden = !copyFilePath
+  elements.contextCopyFileName.hidden = true
+  elements.contextMenu.classList.remove('modal-context-menu')
   elements.contextOpenFile.hidden = false
   const canOpen =
     activeTab === 'pending' &&
@@ -452,6 +465,39 @@ function showDiffLineContextMenu(section, file, rows, row, event) {
       : '该文件没有可打开的本地路径'
   elements.contextMenu.hidden = false
   positionContextMenu(event)
+}
+
+function showResolveFileContextMenu(file, event) {
+  const filePath = file.displayPath || file.depotPath || file.localPath || ''
+  const fileName = fileNameFromPath(filePath)
+  if (!fileName) return
+  contextTarget = { kind: 'resolve-file', file, fileName }
+  elements.contextChangeLabel.textContent = filePath || fileName
+  elements.contextSubmit.hidden = true
+  elements.contextResolve.hidden = true
+  elements.contextMerge.hidden = true
+  elements.contextRevert.hidden = true
+  elements.contextDelete.hidden = true
+  elements.contextOpenFile.hidden = true
+  elements.contextCopy.hidden = true
+  elements.contextCopyLine.hidden = true
+  elements.contextCopyLineNumber.hidden = true
+  elements.contextCopyFilePath.hidden = true
+  elements.contextCopyFileName.hidden = false
+  elements.contextCopyFileName.disabled = false
+  elements.contextMenu.classList.add('modal-context-menu')
+  elements.contextMenu.hidden = false
+  positionContextMenu(event)
+}
+
+async function copyResolveFileName(target, event) {
+  if (!target?.fileName) return
+  try {
+    await writeClipboard(target.fileName)
+    showCopyTip('✓ 已复制文件名：' + target.fileName, event.clientX, event.clientY)
+  } catch (error) {
+    showToast('复制失败：' + errorText(error))
+  }
 }
 
 async function copyDiffFilePath(target, event) {
@@ -591,6 +637,11 @@ function renderResolveFileCard(file) {
 
   const summary = document.createElement('summary')
   summary.className = 'resolve-file-summary'
+  summary.addEventListener('contextmenu', (event) => {
+    event.preventDefault()
+    event.stopPropagation()
+    showResolveFileContextMenu(file, event)
+  })
   const summaryCopy = document.createElement('div')
   summaryCopy.className = 'resolve-file-summary-copy'
   const pathNode = document.createElement('span')
@@ -897,6 +948,7 @@ function openResolveModal(change, mode, preloaded = null) {
 
 function dismissResolveModal(options = {}) {
   const shouldRefresh = Boolean(options.refresh && resolveDirty)
+  hideContextMenu()
   resolveRequestId += 1
   elements.resolveModal.hidden = true
   elements.resolveConfirmModal.hidden = true
@@ -2844,6 +2896,13 @@ elements.contextCopyFilePath.addEventListener('click', (event) => {
     void copyDiffFilePath(target, event)
   }
 })
+elements.contextCopyFileName.addEventListener('click', (event) => {
+  const target = contextTarget
+  hideContextMenu()
+  if (target?.kind === 'resolve-file') {
+    void copyResolveFileName(target, event)
+  }
+})
 
 elements.submitForm.addEventListener('submit', (event) => {
   event.preventDefault()
@@ -2920,6 +2979,10 @@ document.addEventListener('click', (event) => {
 })
 document.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape') return
+  if (!elements.contextMenu.hidden) {
+    hideContextMenu()
+    return
+  }
   if (!elements.resolveConfirmModal.hidden) {
     hideResolveConfirm()
     return
@@ -2928,7 +2991,6 @@ document.addEventListener('keydown', (event) => {
     closeResolveModal()
     return
   }
-  if (!elements.contextMenu.hidden) hideContextMenu()
   if (!elements.submitModal.hidden) closeSubmitModal()
   if (!elements.getLatestFinalConfirm.hidden) {
     hideGetLatestFinalConfirmation()
