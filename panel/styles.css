@@ -358,6 +358,8 @@ input {
   justify-self: end;
   color: #000000;
   opacity: 1;
+  font-size: 13px;
+  line-height: 1.35;
   text-align: right;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
