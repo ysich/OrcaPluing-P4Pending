@@ -137,6 +137,7 @@
           <span id="submit-file-count" class="badge"></span>
         </div>
         <div class="modal-warning">提交后不可撤销，会提交该 CL 内的全部文件。</div>
+        <div class="hint">提交前会自动 resolve 可安全合并的 pending merge；存在冲突时会停止提交并提示。</div>
         <label class="modal-label" for="submit-description">提交描述</label>
         <textarea id="submit-description" class="modal-textarea" rows="6" maxlength="4000"></textarea>
         <div id="submit-error" class="callout danger" role="alert" hidden></div>

@@ -14,6 +14,7 @@ import {
   chooseSuggestedChange,
   isBinaryFileType,
   replaceSubmitDescription,
+  resolvePendingMerges,
   summarizeSyncOutput,
   normalizeChangeId,
   parseDescribeDescription,
@@ -219,6 +220,59 @@ test('builds a safe revert command scoped to the selected changelist', () => {
     'default',
     '//depot/a.cs'
   ])
+})
+
+test('auto-resolves safe merges before submit', async () => {
+  let previewCount = 0
+  const calls: string[][] = []
+  const runner: P4Runner = async (args) => {
+    calls.push([...args])
+    if (args[0] === 'resolve' && args[1] === '-n') {
+      previewCount += 1
+      return {
+        code: 0,
+        stdout:
+          previewCount === 1
+            ? '//depot/AllLanguage.csv - merging #1951\n'
+            : 'No file(s) to resolve.\n',
+        stderr: ''
+      }
+    }
+    if (args[0] === 'resolve' && args[1] === '-am') {
+      return { code: 0, stdout: '//depot/AllLanguage.csv - merging\n', stderr: '' }
+    }
+    throw new Error('unexpected p4 args: ' + args.join(' '))
+  }
+
+  await resolvePendingMerges(runner, 'D:\\xgame_new', '3823612')
+  assert.equal(calls.length, 3)
+  assert.deepEqual(calls[0], ['resolve', '-n', '-c', '3823612'])
+  assert.deepEqual(calls[1], ['resolve', '-am', '-c', '3823612'])
+  assert.deepEqual(calls[2], ['resolve', '-n', '-c', '3823612'])
+})
+
+test('stops submit preparation when merges still need manual resolution', async () => {
+  let previewCount = 0
+  const runner: P4Runner = async (args) => {
+    if (args[0] === 'resolve' && args[1] === '-n') {
+      previewCount += 1
+      return { code: 0, stdout: '//depot/Conflicted.cs - merging\n', stderr: '' }
+    }
+    if (args[0] === 'resolve' && args[1] === '-am') {
+      return { code: 0, stdout: '//depot/Conflicted.cs - merging\n', stderr: '' }
+    }
+    throw new Error('unexpected p4 args: ' + args.join(' '))
+  }
+
+  let message = ''
+  try {
+    await resolvePendingMerges(runner, 'D:\\xgame_new', '3823612')
+  } catch (error) {
+    message = error instanceof Error ? error.message : String(error)
+  }
+  assert.equal(previewCount, 2)
+  assert.match(message, /unresolved merges/)
+  assert.match(message, /Conflicted\.cs/)
 })
 
 test('lists history from all users in the current client view', () => {

@@ -23,6 +23,7 @@ Orca sidebar plugin for browsing Perforce pending changelists in the current wor
 - Right-click any pending row to open an actions menu: `Submit?`, `Revert changes...`, `Delete CL...`, or `Copy changelist number`. Reverting discards open files and deletes newly added files from the workspace. `Delete CL...` moves any open files to the Default changelist, then deletes the numbered changelist record without changing workspace file contents.
 - Right-click any submitted History row to preview and merge its exact CL into a direct child stream; the target client must be dedicated to that stream and clean.
 - Submit opens an editable, prefilled description and requires explicit confirmation before committing the whole changelist.
+- Before submitting, pending merges are previewed and safe non-conflicting merges are resolved with `p4 resolve -am -c <CL>`; remaining conflicts stop the submit with the unresolved file list.
 - Right-click a pending diff section and choose `Open file` to open that file in Orca.
 - Handles text edits, added files, deleted files and binary-file summaries.
 

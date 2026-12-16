@@ -212,6 +212,48 @@ function parseOpenedDepotPaths(output: string): string[] {
     .filter(Boolean)
 }
 
+function resolvePreviewText(result: P4CommandResult): string {
+  return [result.stdout, result.stderr].filter((part) => part.trim()).join('\n').trim()
+}
+
+function isNoResolveMessage(text: string): boolean {
+  return /^No file\(s\) to resolve\.?$/im.test(text.trim())
+}
+
+export async function resolvePendingMerges(
+  runner: P4Runner,
+  cwd: string,
+  changeId: string
+): Promise<void> {
+  const previewArgs = ['resolve', '-n', '-c', changeId]
+  const preview = await runner(previewArgs, { cwd, timeoutMs: 120000 })
+  const previewText = resolvePreviewText(preview)
+  if (preview.code !== 0 && !isNoResolveMessage(previewText)) {
+    throw commandFailure(previewArgs, preview)
+  }
+  if (!previewText || isNoResolveMessage(previewText)) return
+
+  const autoArgs = ['resolve', '-am', '-c', changeId]
+  const automatic = await runner(autoArgs, { cwd, timeoutMs: 120000 })
+  const automaticText = resolvePreviewText(automatic)
+  if (automatic.code !== 0 && !isNoResolveMessage(automaticText)) {
+    throw commandFailure(autoArgs, automatic)
+  }
+
+  const remaining = await runner(previewArgs, { cwd, timeoutMs: 120000 })
+  const remainingText = resolvePreviewText(remaining)
+  if (remaining.code !== 0 && !isNoResolveMessage(remainingText)) {
+    throw commandFailure(previewArgs, remaining)
+  }
+  if (remainingText && !isNoResolveMessage(remainingText)) {
+    const details = remainingText.split('\n').slice(0, 20).join('\n')
+    throw pluginError(
+      'action_failed',
+      `Changelist ${changeId} still has unresolved merges. Resolve them in P4V or run \`p4 resolve -c ${changeId}\` before submitting.\n${details}`
+    )
+  }
+}
+
 export function buildReopenToDefaultArgs(depotPaths: readonly string[]): string[] {
   return ['reopen', '-c', 'default', ...depotPaths]
 }
@@ -2049,6 +2091,7 @@ export class OrcaP4Service implements P4Service {
     }
 
     const runner = await this.runner()
+    await resolvePendingMerges(runner, workspace.path, input.changeId)
     const editor = await createSubmitEditor(description)
     try {
       const result = await runner(
