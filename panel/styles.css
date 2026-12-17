@@ -552,9 +552,21 @@ html.dark .change-item.copied .copy-hint {
 .diff-line-with-numbers {
   user-select: none;
   display: grid;
-  grid-template-columns: 3.2em 3.2em minmax(0, 1fr);
+  grid-template-columns: 3.2em 3.2em 2.2em minmax(0, 1fr);
   column-gap: 0;
   padding: 0;
+}
+
+.diff-line-tag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  padding: 0 4px;
+  color: var(--orca-muted-foreground);
+  font: 10px/1.55 var(--orca-font-sans), system-ui, sans-serif;
+  font-weight: 700;
+  user-select: none;
 }
 
 .diff-line-number {
@@ -587,6 +599,16 @@ html.dark .change-item.copied .copy-hint {
 .diff-delete {
   color: var(--orca-destructive);
   background: rgba(248, 81, 73, 0.1);
+}
+
+.diff-add .diff-line-tag,
+.diff-change-new .diff-line-tag {
+  color: #18753a;
+}
+
+.diff-delete .diff-line-tag,
+.diff-change-old .diff-line-tag {
+  color: var(--orca-destructive);
 }
 
 .diff-change-group {
@@ -627,7 +649,9 @@ html.dark .change-item.copied .copy-hint {
 }
 
 html.dark .diff-add,
-html.dark .diff-change-new {
+html.dark .diff-change-new,
+html.dark .diff-add .diff-line-tag,
+html.dark .diff-change-new .diff-line-tag {
   color: #7ee787;
 }
 
