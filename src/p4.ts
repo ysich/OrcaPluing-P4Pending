@@ -773,24 +773,57 @@ export function parseOpenedRecords(output: string): OpenedRecord[] {
     }))
 }
 
-export function prioritizeOpenedRecords<T extends { change: string }>(
+export function allocateOpenedRecords<T extends { change: string }>(
   records: readonly T[],
   limit: number
 ): { records: T[]; truncated: boolean } {
   const boundedLimit = Math.max(0, Math.floor(limit))
   if (records.length <= boundedLimit) return { records: [...records], truncated: false }
-  const numbered: T[] = []
-  const defaults: T[] = []
+
+  const groups = new Map<string, T[]>()
   for (const record of records) {
-    if (normalizeChangeId(record.change) === 'default') defaults.push(record)
-    else numbered.push(record)
+    const key = normalizeChangeId(record.change)
+    const group = groups.get(key)
+    if (group) group.push(record)
+    else groups.set(key, [record])
   }
-  const selectedNumbered = numbered.slice(0, boundedLimit)
-  const remaining = Math.max(0, boundedLimit - selectedNumbered.length)
-  return {
-    records: [...selectedNumbered, ...defaults.slice(0, remaining)],
-    truncated: true
+
+  const allocations = new Map<string, number>()
+  for (const key of groups.keys()) allocations.set(key, 0)
+  let remaining = boundedLimit
+  let active = Array.from(groups.keys())
+  while (remaining > 0 && active.length > 0) {
+    const share = Math.max(1, Math.floor(remaining / active.length))
+    let progressed = false
+    for (const key of active) {
+      if (remaining <= 0) break
+      const group = groups.get(key)
+      if (!group) continue
+      const current = allocations.get(key) ?? 0
+      const need = group.length - current
+      if (need <= 0) continue
+      const give = Math.min(need, share, remaining)
+      allocations.set(key, current + give)
+      remaining -= give
+      progressed = true
+    }
+    active = active.filter((key) => {
+      const group = groups.get(key)
+      return Boolean(group && (allocations.get(key) ?? 0) < group.length)
+    })
+    if (!progressed) break
   }
+
+  const quotas = new Map(allocations)
+  const selected: T[] = []
+  for (const record of records) {
+    const key = normalizeChangeId(record.change)
+    const quota = quotas.get(key) ?? 0
+    if (quota <= 0) continue
+    selected.push(record)
+    quotas.set(key, quota - 1)
+  }
+  return { records: selected, truncated: selected.length < records.length }
 }
 
 export function normalizeChangeId(change: string): string {
@@ -1804,9 +1837,9 @@ export class OrcaP4Service implements P4Service {
     }
 
     if (opened.length > MAX_LISTED_FILES) {
-      const prioritized = prioritizeOpenedRecords(opened, MAX_LISTED_FILES)
-      opened = prioritized.records
-      truncated = truncated || prioritized.truncated
+      const allocated = allocateOpenedRecords(opened, MAX_LISTED_FILES)
+      opened = allocated.records
+      truncated = truncated || allocated.truncated
     }
 
     const localPaths = await resolveLocalPaths(

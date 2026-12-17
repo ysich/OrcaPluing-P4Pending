@@ -20,7 +20,7 @@ import {
   resolvePendingFileWithRunner,
   summarizeSyncOutput,
   normalizeChangeId,
-  prioritizeOpenedRecords,
+  allocateOpenedRecords,
   parseDescribeDescription,
   parseDescribeDiffSections,
   parseHistorySummaries,
@@ -72,26 +72,33 @@ test('parses opened files and normalizes the default changelist', () => {
   assert.equal(isBinaryFileType('text+mw'), false)
 })
 
-test('keeps numbered changelist files when default changelist fills the list limit', () => {
-  const records = Array.from({ length: 2100 }, (_, index) => ({
-    depotPath: '//depot/default-' + String(index),
-    change: 'default change'
+test('splits the opened-file budget fairly across changelists', () => {
+  const records = Array.from({ length: 2500 }, (_, index) => ({
+    depotPath: '//depot/huge-' + String(index),
+    change: 'change 3829173'
   }))
+  for (let index = 0; index < 3; index += 1) {
+    records.push({ depotPath: '//depot/small-a-' + String(index), change: 'change 3825931' })
+  }
+  for (let index = 0; index < 4; index += 1) {
+    records.push({ depotPath: '//depot/small-b-' + String(index), change: 'change 3820901' })
+  }
+  records.push({ depotPath: '//depot/small-c', change: 'change 3829121' })
   records.push(
-    { depotPath: '//depot/cl-a', change: 'change 3825931' },
-    { depotPath: '//depot/cl-b', change: 'change 3820901' }
+    { depotPath: '//depot/default-a', change: 'default change' },
+    { depotPath: '//depot/default-b', change: 'default change' }
   )
-  const result = prioritizeOpenedRecords(records, 2000)
+
+  const result = allocateOpenedRecords(records, 2000)
   assert.equal(result.truncated, true)
   assert.equal(result.records.length, 2000)
-  assert.deepEqual(
-    result.records.slice(0, 2).map((record) => record.depotPath),
-    ['//depot/cl-a', '//depot/cl-b']
-  )
-  assert.equal(
-    result.records.filter((record) => record.change === 'default change').length,
-    1998
-  )
+  const countFor = (change: string) =>
+    result.records.filter((record) => normalizeChangeId(record.change) === change).length
+  assert.equal(countFor('3829173'), 1990)
+  assert.equal(countFor('3825931'), 3)
+  assert.equal(countFor('3820901'), 4)
+  assert.equal(countFor('3829121'), 1)
+  assert.equal(countFor('default'), 2)
 })
 
 test('prefers a remembered or non-empty changelist', () => {

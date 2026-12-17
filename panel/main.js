@@ -2109,6 +2109,12 @@ function renderSummary() {
 
   const diff = activeDiff()
   elements.diffBadges.replaceChildren()
+  if (diff && activeTab === 'pending') {
+    elements.diffBadges.append(createBadge(
+      diff.fileCount + ' 个变更文件',
+      diff.fileCount > 0 ? 'accent' : 'warning'
+    ))
+  }
   if (diff?.binaryFileCount > 0) {
     elements.diffBadges.append(createBadge(`${diff.binaryFileCount} 个二进制`, 'warning'))
   }
@@ -2471,23 +2477,41 @@ function appendDiff(diff) {
 
   const sections = Array.isArray(diff.sections) && diff.sections.length > 0
     ? diff.sections
-    : diff.text
-      ? [{
-          key: `${diff.changeId}-all`,
-          depotPath: '',
-          displayPath: 'Diff',
-          action: '',
-          fileType: '',
-          binary: false,
-          text: diff.text,
-          truncated: diff.truncated
-        }]
-      : []
+    : activeTab === 'pending' && Array.isArray(diff.files) && diff.files.length > 0
+      ? diff.files.map((file) => ({
+          key: file.depotPath,
+          depotPath: file.depotPath,
+          displayPath: file.displayPath || file.depotPath,
+          action: file.action,
+          fileType: file.fileType,
+          binary: file.isBinary,
+          text: '',
+          truncated: false
+        }))
+      : activeTab === 'history' && diff.text
+        ? [{
+            key: `${diff.changeId}-all`,
+            depotPath: '',
+            displayPath: 'Diff',
+            action: '',
+            fileType: '',
+            binary: false,
+            text: diff.text,
+            truncated: diff.truncated
+          }]
+        : []
 
   if (sections.length === 0) {
     const empty = document.createElement('span')
     empty.className = 'diff-line diff-meta'
-    empty.textContent = '\u6ca1\u6709\u53ef\u663e\u793a\u7684 diff\u3002'
+    if (activeTab === 'pending') {
+      const selectedChange = pendingSnapshot?.changes.find((item) => item.id === pendingSelectedId)
+      empty.textContent = (selectedChange?.files.length ?? diff.fileCount) === 0
+        ? '该 changelist 没有打开文件。'
+        : '没有可显示的变更文件。'
+    } else {
+      empty.textContent = '没有可显示的 diff。'
+    }
     elements.diff.append(empty)
     return
   }
@@ -2641,10 +2665,10 @@ function renderDetail() {
   if (!selected) return
 
   elements.diffDividerLabel.textContent = activeTab === 'pending'
-    ? `DIFF · ${changeLabel(selected)}`
+    ? `变更文件 · ${changeLabel(selected)}`
     : 'DIFF · HISTORY'
   elements.detailHint.textContent = activeTab === 'pending'
-    ? '拖动行号列或 Shift+点击选范围；代码区可拖选文本；右键可复制。'
+    ? '点击文件标题展开/收起 diff；拖动行号列或 Shift+点击选范围；代码区可拖选文本；右键可复制或 Revert 文件。'
     : 'History 只读；右键历史行可复制 CL 号或 Merge 到其他分支。'
 
   appendDiff(diff)
