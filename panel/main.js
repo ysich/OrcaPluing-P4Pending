@@ -2233,13 +2233,10 @@ function createDiffLine(item, kind, options = {}) {
     const newCell = document.createElement('span')
     newCell.className = 'diff-line-number'
     newCell.textContent = newNumber === null ? '' : String(newNumber)
-    const tag = document.createElement('span')
-    tag.className = 'diff-line-tag'
-    tag.textContent = options.tag || ''
     const code = document.createElement('span')
     code.className = 'diff-line-code'
     code.textContent = displayText || ' '
-    row.append(oldCell, newCell, tag, code)
+    row.append(oldCell, newCell, code)
     row.dataset.diffOldLine = oldNumber === null ? '' : String(oldNumber)
     row.dataset.diffNewLine = newNumber === null ? '' : String(newNumber)
     row.dataset.diffLineNumber = lineNumber === null ? '' : String(lineNumber)
@@ -2254,18 +2251,17 @@ function appendDiffLineBlock(container, items, action) {
   const normalizedAction = String(action || '').toLowerCase()
   const isWholeFileAdd = normalizedAction === 'add' || normalizedAction === 'move/add'
   const isWholeFileDelete = normalizedAction === 'delete' || normalizedAction === 'move/delete'
-  const removed = items.filter((item) => item.text.startsWith('-'))
-  const added = items.filter((item) => item.text.startsWith('+'))
+  const hasRemovedLine = items.some((item) => item.text.startsWith('-'))
+  const hasAddedLine = items.some((item) => item.text.startsWith('+'))
 
-  if (removed.length === 0 || added.length === 0 || isWholeFileAdd || isWholeFileDelete) {
+  if (!hasRemovedLine || !hasAddedLine || isWholeFileAdd || isWholeFileDelete) {
     for (const item of items) {
-      if (item.text.startsWith('+')) {
-        container.append(createDiffLine(item, 'diff-add', { tag: '增', stripPrefix: true }))
-      } else if (item.text.startsWith('-')) {
-        container.append(createDiffLine(item, 'diff-delete', { tag: '删', stripPrefix: true }))
-      } else {
-        container.append(createDiffLine(item, '', { stripPrefix: true }))
-      }
+      const kind = item.text.startsWith('+')
+        ? 'diff-add'
+        : item.text.startsWith('-')
+          ? 'diff-delete'
+          : ''
+      container.append(createDiffLine(item, kind))
     }
     return
   }
@@ -2274,27 +2270,14 @@ function appendDiffLineBlock(container, items, action) {
   group.className = 'diff-change-group'
   const label = document.createElement('span')
   label.className = 'diff-change-label'
-  label.textContent = '变更'
+  label.textContent = 'change'
   group.append(label)
 
-  const pairCount = Math.max(removed.length, added.length)
-  for (let index = 0; index < pairCount; index += 1) {
-    if (removed[index]) {
-      group.append(
-        createDiffLine(removed[index], 'diff-change diff-change-old', {
-          tag: '旧',
-          stripPrefix: true
-        })
-      )
-    }
-    if (added[index]) {
-      group.append(
-        createDiffLine(added[index], 'diff-change diff-change-new', {
-          tag: '新',
-          stripPrefix: true
-        })
-      )
-    }
+  for (const item of items) {
+    const kind = item.text.startsWith('+')
+      ? 'diff-change diff-change-new'
+      : 'diff-change diff-change-old'
+    group.append(createDiffLine(item, kind, { stripPrefix: true }))
   }
   container.append(group)
 }
