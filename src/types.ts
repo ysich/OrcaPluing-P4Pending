@@ -247,7 +247,7 @@ export type MergeSubmitResult = {
 export type P4Service = {
   listWorkspaces(): Promise<WorkspaceListResult>
   listPending(input?: { workspaceId?: string }): Promise<PendingSnapshot>
-  getDiff(input: { workspaceId: string; changeId: string }): Promise<PendingDiff>
+  getDiff(input: { workspaceId: string; changeId: string; fileLimit?: number }): Promise<PendingDiff>
   getFileDiff(input: { workspaceId: string; changeId: string; depotPath: string }): Promise<DiffSection>
   revertChange(input: { workspaceId: string; changeId: string }): Promise<RevertChangeResult>
   revertFile(input: {

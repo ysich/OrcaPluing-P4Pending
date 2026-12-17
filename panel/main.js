@@ -2387,9 +2387,12 @@ function renderDiffSectionContent(content, section, state) {
   }
 
   const effective = state?.status === 'loaded' && state.section ? state.section : section
+  const fallbackText = effective.truncated
+    ? '展开以加载 diff…'
+    : 'No textual diff is available.'
   appendDiffLines(
     content,
-    effective.text || 'No textual diff is available.',
+    effective.text || fallbackText,
     effective.action
   )
 }
@@ -2747,9 +2750,12 @@ async function loadPendingDiff(workspaceId, changeId) {
   renderState()
 
   try {
+    const selectedChange = pendingSnapshot?.changes.find((item) => item.id === changeId)
+    const input = { workspaceId, changeId }
+    if (selectedChange?.files.length) input.fileLimit = selectedChange.files.length
     const answer = await orca.plugin.request(
       'p4.pending.diff',
-      { workspaceId, changeId },
+      input,
       { timeoutMs: 120000 }
     )
     if (requestId !== pendingDiffRequestId) return

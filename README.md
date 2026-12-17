@@ -14,7 +14,7 @@ Orca sidebar plugin for browsing Perforce pending changelists in the current wor
 - Provides Pending and History tabs; History initially loads 100 submitted CLs from all users affecting the current client view and supports loading 100 more at a time, up to 500. Each History row shows the submit date and time.
 - Keeps the History list in a bounded scroll area and scrolls the selected changelist diff into view after clicking a row.
 - Auto-selects the changelist last viewed for this Orca workspace. On first use it prefers a non-empty default changelist, then the newest pending changelist.
-- Pending shows the selected CL's changed-file list first; every file starts collapsed, and expanding a file reveals that file's P4 diff. Empty changelists show an explicit no-open-files message instead of a placeholder Diff.
+- Pending shows the selected CL's changed-file list first; every file starts collapsed, and expanding a file reveals that file's P4 diff. Diffs for files after the first 50 in a large CL load only when expanded. Empty changelists show an explicit no-open-files message instead of a placeholder Diff.
 - Shows a file-path filter above multi-file diffs so large changelists can jump directly to a matching file.
 - Diff rows show old and new line numbers; drag the line-number gutter or Shift-click to select row ranges, and code text remains natively selectable for copying names or expressions. Right-click selected rows to copy their content or a file-qualified reference such as `ChatWindow.cs:149-152`; right-clicking a diff file or line also offers `copy file path` (local path when available, otherwise the depot path).
 - Uses a compact CL title and a larger pending description for faster scanning.
@@ -100,7 +100,7 @@ orca plugin open local.p4-pending --panel p4-pending
 - At most 100 pending changelists and 2,000 opened files are listed. The 2,000-file budget is shared fairly across non-empty changelists, so one huge CL (including Default) cannot hide the files of smaller CLs.
 - History pages 100 submitted changelists at a time and is capped at 500 per view.
 - Merge targets are direct child streams; the target client must be clean, the exact `@CL,CL` range is used, and unresolved merges stop before submit.
-- The initial changelist diff is capped at 80,000 characters; truncated pending files load individually when first expanded, with a separate 80,000-character cap per file.
+- Pending loads at most 2,000 files per CL with `p4 opened -m`, resolves local paths concurrently, and precomputes diffs only for the first 50 files. Initial diff text is capped at 80,000 characters; remaining or truncated files load individually when first expanded, with a separate 80,000-character cap per file.
 - Resolve previews show up to 50 files per pass and cap each side of the diff at 24,000 characters. If more files remain, resolve the current batch and click `重新检查`.
 - P4 commands are executed without a shell, using explicit argument arrays.
 - Submit uses a temporary `P4EDITOR` that replaces only the Description block in P4's own submit spec, preserving the Files section. The description is passed through a base64 environment variable, avoiding command-line charset conversion.

@@ -40,6 +40,7 @@ export const HISTORY_PAGE_SIZE = 100
 export const MAX_HISTORY_CHANGES = 500
 export const MAX_LISTED_FILES = 2000
 export const MAX_DIFF_CHARS = 80000
+export const MAX_INITIAL_DIFF_FILES = 50
 export const MAX_PENDING_RESOLVE_FILES = 50
 export const MAX_RESOLVE_DIFF_CHARS = 24000
 const MAX_ADDED_FILE_BYTES = 2 * 1024 * 1024
@@ -1003,22 +1004,30 @@ async function resolveLocalPaths(
   depotPaths: readonly string[]
 ): Promise<Map<string, string>> {
   const result = new Map<string, string>()
-
+  const chunks: string[][] = []
   for (let offset = 0; offset < depotPaths.length; offset += 50) {
-    const chunk = depotPaths.slice(offset, offset + 50)
-    const command = await runner(
-      ['-F', '%depotFile%|%localPath%', 'where', ...chunk],
-      { cwd }
-    )
-    if (command.code !== 0) continue
-
-    for (const fields of parseP4Records(command.stdout)) {
-      if (fields.length >= 2 && fields[0]) {
-        result.set(fields[0], fields[1] ?? '')
+    chunks.push(depotPaths.slice(offset, offset + 50))
+  }
+  let nextChunk = 0
+  const workerCount = Math.min(6, chunks.length)
+  const workers = Array.from({ length: workerCount }, async () => {
+    while (true) {
+      const index = nextChunk
+      nextChunk += 1
+      if (index >= chunks.length) return
+      const command = await runner(
+        ['-F', '%depotFile%|%localPath%', 'where', ...chunks[index]],
+        { cwd }
+      )
+      if (command.code !== 0) continue
+      for (const fields of parseP4Records(command.stdout)) {
+        if (fields.length >= 2 && fields[0]) {
+          result.set(fields[0], fields[1] ?? '')
+        }
       }
     }
-  }
-
+  })
+  await Promise.all(workers)
   return result
 }
 
@@ -1184,6 +1193,19 @@ function makeDiffSection(
   }
 }
 
+function makeLazyDiffSection(file: PendingFile): DiffSection {
+  return {
+    key: file.depotPath,
+    depotPath: file.depotPath,
+    displayPath: file.displayPath,
+    action: file.action,
+    fileType: file.fileType,
+    text: '',
+    binary: file.isBinary,
+    truncated: true
+  }
+}
+
 function limitDiffSections(
   sections: readonly DiffSection[],
   limit: number
@@ -1191,14 +1213,15 @@ function limitDiffSections(
   let remaining = limit
   let truncated = false
   const limited = sections.map((section) => {
+    const wasTruncated = section.truncated
     if (remaining <= 0) {
       truncated = true
       return { ...section, text: '... [diff truncated] ...', truncated: true }
     }
     const clipped = truncateText(section.text, remaining)
     remaining -= clipped.text.length
-    truncated = truncated || clipped.truncated
-    return { ...section, text: clipped.text, truncated: clipped.truncated }
+    truncated = truncated || wasTruncated || clipped.truncated
+    return { ...section, text: clipped.text, truncated: wasTruncated || clipped.truncated }
   })
 
   return {
@@ -1302,24 +1325,28 @@ export async function buildUnifiedDiff(
   cwd: string,
   change: PendingChange
 ): Promise<Omit<PendingDiff, 'changeId' | 'description' | 'files'>> {
-  const sections: DiffSection[] = []
+  const eagerFiles = change.files.slice(0, MAX_INITIAL_DIFF_FILES)
   const regularFiles: PendingFile[] = []
   const binaryFiles = new Set<string>()
+  const eagerSections: DiffSection[] = []
 
   for (const file of change.files) {
     if (file.isBinary) binaryFiles.add(file.depotPath)
+  }
+
+  for (const file of eagerFiles) {
     const action = file.action.toLowerCase()
 
     if (action === 'add' || action === 'move/add') {
       const preview = await previewAddedFile(file)
-      sections.push(makeDiffSection(file, preview.text, preview.binary))
+      eagerSections.push(makeDiffSection(file, preview.text, preview.binary))
       if (preview.binary) binaryFiles.add(file.depotPath)
       continue
     }
 
     if (action === 'delete' || action === 'move/delete') {
       const preview = await previewDeletedFile(runner, cwd, file)
-      sections.push(makeDiffSection(file, preview.text, preview.binary))
+      eagerSections.push(makeDiffSection(file, preview.text, preview.binary))
       if (preview.binary) binaryFiles.add(file.depotPath)
       continue
     }
@@ -1327,7 +1354,19 @@ export async function buildUnifiedDiff(
     regularFiles.push(file)
   }
 
-  sections.push(...(await diffRegularFiles(runner, cwd, regularFiles)))
+  eagerSections.push(...(await diffRegularFiles(runner, cwd, regularFiles)))
+  const eagerByPath = new Map(eagerSections.map((section) => [section.depotPath, section]))
+  const sections = change.files.map((file, index) => {
+    if (index >= MAX_INITIAL_DIFF_FILES) return makeLazyDiffSection(file)
+    return (
+      eagerByPath.get(file.depotPath) ??
+      makeDiffSection(
+        file,
+        `No textual diff: ${file.displayPath} (${file.action}, ${file.fileType})`,
+        file.isBinary
+      )
+    )
+  })
   const limited = limitDiffSections(sections, MAX_DIFF_CHARS)
 
   return {
@@ -1784,6 +1823,117 @@ export class OrcaP4Service implements P4Service {
     await this.orca.storage.set(SELECTIONS_KEY, selections)
   }
 
+  private async scanPendingChange(
+    workspace: WorkspaceRow,
+    changeId: string,
+    requestedFileLimit = MAX_LISTED_FILES,
+    depotPath?: string
+  ): Promise<PendingChange> {
+    const runner = await this.runner()
+    const infoResult = await runner(['info'], { cwd: workspace.path })
+    if (infoResult.code !== 0) throw commandFailure(['info'], infoResult)
+    const info = parseP4Info(infoResult.stdout)
+
+    if (info.clientRoot) {
+      const relativeRoot = relative(info.clientRoot, workspace.path)
+      if (
+        relativeRoot === '..' ||
+        relativeRoot.startsWith(`..${sep}`) ||
+        isAbsolute(relativeRoot)
+      ) {
+        throw pluginError(
+          'action_failed',
+          `Workspace ${workspace.path} is outside the P4 client root ${info.clientRoot}.`
+        )
+      }
+    }
+
+    const fileLimit = Number.isFinite(requestedFileLimit)
+      ? Math.min(MAX_LISTED_FILES, Math.max(1, Math.floor(requestedFileLimit)))
+      : MAX_LISTED_FILES
+
+    let summary: PendingSummary | null = null
+    if (changeId !== 'default') {
+      const changesResult = await runner(
+        [
+          'changes',
+          '-s',
+          'pending',
+          '-c',
+          info.client,
+          '-u',
+          info.user,
+          '-l',
+          '-m',
+          String(MAX_PENDING_CHANGES + 1)
+        ],
+        { cwd: workspace.path }
+      )
+      if (changesResult.code !== 0) throw commandFailure(['changes'], changesResult)
+      const summaries = parsePendingSummaries(changesResult.stdout).slice(0, MAX_PENDING_CHANGES)
+      summary = summaries.find((item) => item.id === changeId) ?? null
+      if (!summary) {
+        throw pluginError('invalid_params', `Pending changelist ${changeId} was not found.`)
+      }
+    }
+
+    const openedArgs = [
+      '-F',
+      '%depotFile%|%action%|%change%|%type%',
+      'opened',
+      '-c',
+      changeId,
+      '-m',
+      String(fileLimit)
+    ]
+    if (depotPath) openedArgs.push(depotPath)
+    const openedResult = await runner(openedArgs, { cwd: workspace.path })
+    let opened: OpenedRecord[] = []
+    if (openedResult.code === 0) {
+      opened = parseOpenedRecords(openedResult.stdout)
+    } else if (!looksLikeNoOpenFiles(`${openedResult.stderr}\n${openedResult.stdout}`)) {
+      throw commandFailure(openedArgs, openedResult)
+    }
+    if (opened.length > fileLimit) opened = opened.slice(0, fileLimit)
+
+    const localPaths = await resolveLocalPaths(
+      runner,
+      workspace.path,
+      opened.map((record) => record.depotPath)
+    )
+    const files: PendingFile[] = opened
+      .map((record) => {
+        const localPath = localPaths.get(record.depotPath) ?? ''
+        return {
+          depotPath: record.depotPath,
+          localPath,
+          displayPath: workspaceRelative(workspace.path, localPath) || record.depotPath,
+          action: record.action,
+          fileType: record.fileType,
+          isBinary: isBinaryFileType(record.fileType)
+        }
+      })
+      .sort((left, right) => left.displayPath.localeCompare(right.displayPath))
+
+    if (changeId === 'default') {
+      return {
+        id: 'default',
+        description: 'Default changelist',
+        user: info.user,
+        client: info.client,
+        date: '',
+        files,
+        isDefault: true
+      }
+    }
+
+    return {
+      ...summary!,
+      files,
+      isDefault: false
+    }
+  }
+
   private async scanWorkspace(workspace: WorkspaceRow): Promise<PendingSnapshot> {
     const runner = await this.runner()
     const infoResult = await runner(['info'], { cwd: workspace.path })
@@ -1918,13 +2068,13 @@ export class OrcaP4Service implements P4Service {
     return this.scanWorkspace(workspace)
   }
 
-  async getDiff(input: { workspaceId: string; changeId: string }): Promise<PendingDiff> {
+  async getDiff(input: {
+    workspaceId: string
+    changeId: string
+    fileLimit?: number
+  }): Promise<PendingDiff> {
     const workspace = await this.resolveWorkspace(input.workspaceId)
-    const snapshot = await this.scanWorkspace(workspace)
-    const change = snapshot.changes.find((item) => item.id === input.changeId)
-    if (!change) {
-      throw pluginError('invalid_params', `Pending changelist ${input.changeId} was not found.`)
-    }
+    const change = await this.scanPendingChange(workspace, input.changeId, input.fileLimit)
 
     await this.remember(workspace.id, change.id)
     const runner = await this.runner()
@@ -1944,11 +2094,7 @@ export class OrcaP4Service implements P4Service {
     depotPath: string
   }): Promise<DiffSection> {
     const workspace = await this.resolveWorkspace(input.workspaceId)
-    const snapshot = await this.scanWorkspace(workspace)
-    const change = snapshot.changes.find((item) => item.id === input.changeId)
-    if (!change) {
-      throw pluginError('invalid_params', `Pending changelist ${input.changeId} was not found.`)
-    }
+    const change = await this.scanPendingChange(workspace, input.changeId, 1, input.depotPath)
 
     const file = change.files.find((item) => item.depotPath === input.depotPath)
     if (!file) {

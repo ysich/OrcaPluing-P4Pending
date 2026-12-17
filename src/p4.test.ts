@@ -5,6 +5,7 @@ import type { PendingChange } from './types'
 import { assert, test } from 'orca/testing'
 import {
   buildP4Environment,
+  MAX_INITIAL_DIFF_FILES,
   buildHistoryChangesArgs,
   buildRevertArgs,
   buildReopenToDefaultArgs,
@@ -181,6 +182,48 @@ test('builds one file diff on demand for lazy loading', async () => {
   assert.equal(section.displayPath, file.displayPath)
   assert.equal(section.truncated, false)
   assert.match(section.text, /\+new/)
+})
+
+test('lazy-loads diff sections after the initial pending batch', async () => {
+  const files = Array.from({ length: MAX_INITIAL_DIFF_FILES + 5 }, (_, index) => ({
+    depotPath: '//depot/file-' + String(index) + '.cs',
+    localPath: 'D:\\xgame_new\\file-' + String(index) + '.cs',
+    displayPath: 'file-' + String(index) + '.cs',
+    action: 'edit',
+    fileType: 'text',
+    isBinary: false
+  }))
+  const change: PendingChange = {
+    id: '3820172',
+    description: 'Lazy diff validation',
+    user: 'sichengye',
+    client: 'client',
+    date: '2026/12/17',
+    isDefault: false,
+    files
+  }
+  let diffCalls = 0
+  const runner: P4Runner = async (args) => {
+    if (args[0] === 'diff') {
+      diffCalls += 1
+      return {
+        code: 0,
+        stdout:
+          '--- //depot/file-0.cs\n+++ D:\\xgame_new\\file-0.cs\n@@ -1 +1 @@\n-old\n+new\n',
+        stderr: ''
+      }
+    }
+    throw new Error('unexpected p4 args: ' + args.join(' '))
+  }
+
+  const result = await buildUnifiedDiff(runner, 'D:\\xgame_new', change)
+  assert.equal(diffCalls, 1)
+  assert.equal(result.fileCount, files.length)
+  assert.equal(result.sections.length, files.length)
+  assert.equal(result.truncated, true)
+  assert.equal(result.sections[MAX_INITIAL_DIFF_FILES - 1].truncated, false)
+  assert.equal(result.sections[MAX_INITIAL_DIFF_FILES].truncated, true)
+  assert.equal(result.sections[MAX_INITIAL_DIFF_FILES].text, '')
 })
 
 test('parses submitted changelist numbers', () => {

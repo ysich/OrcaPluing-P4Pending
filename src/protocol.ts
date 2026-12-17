@@ -42,7 +42,7 @@ declare module 'orca' {
     }
     /** Builds a unified diff for one pending changelist and remembers it for this workspace. */
     'p4.pending.diff': {
-      input: { workspaceId: string; changeId: string }
+      input: { workspaceId: string; changeId: string; fileLimit?: number }
       output: PendingDiff
     }
     /** Loads one pending file diff on demand after the changelist preview is truncated. */
