@@ -97,7 +97,7 @@ orca plugin open local.p4-pending --panel p4-pending
 ## Limits
 
 - Local workspaces only. SSH and remote runtime workspaces are refused.
-- At most 100 pending changelists and 2,000 opened files are listed.
+- At most 100 pending changelists and 2,000 opened files are listed. Numbered changelist files are prioritized; Default changelist files fill the remaining budget, so a very large Default changelist cannot hide numbered CL files.
 - History pages 100 submitted changelists at a time and is capped at 500 per view.
 - Merge targets are direct child streams; the target client must be clean, the exact `@CL,CL` range is used, and unresolved merges stop before submit.
 - The initial changelist diff is capped at 80,000 characters; truncated pending files load individually when first expanded, with a separate 80,000-character cap per file.

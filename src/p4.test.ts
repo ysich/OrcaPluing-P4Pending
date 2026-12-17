@@ -20,6 +20,7 @@ import {
   resolvePendingFileWithRunner,
   summarizeSyncOutput,
   normalizeChangeId,
+  prioritizeOpenedRecords,
   parseDescribeDescription,
   parseDescribeDiffSections,
   parseHistorySummaries,
@@ -69,6 +70,28 @@ test('parses opened files and normalizes the default changelist', () => {
   assert.equal(normalizeChangeId(files[1].change), 'default')
   assert.equal(isBinaryFileType('binary'), true)
   assert.equal(isBinaryFileType('text+mw'), false)
+})
+
+test('keeps numbered changelist files when default changelist fills the list limit', () => {
+  const records = Array.from({ length: 2100 }, (_, index) => ({
+    depotPath: '//depot/default-' + String(index),
+    change: 'default change'
+  }))
+  records.push(
+    { depotPath: '//depot/cl-a', change: 'change 3825931' },
+    { depotPath: '//depot/cl-b', change: 'change 3820901' }
+  )
+  const result = prioritizeOpenedRecords(records, 2000)
+  assert.equal(result.truncated, true)
+  assert.equal(result.records.length, 2000)
+  assert.deepEqual(
+    result.records.slice(0, 2).map((record) => record.depotPath),
+    ['//depot/cl-a', '//depot/cl-b']
+  )
+  assert.equal(
+    result.records.filter((record) => record.change === 'default change').length,
+    1998
+  )
 })
 
 test('prefers a remembered or non-empty changelist', () => {

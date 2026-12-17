@@ -773,6 +773,26 @@ export function parseOpenedRecords(output: string): OpenedRecord[] {
     }))
 }
 
+export function prioritizeOpenedRecords<T extends { change: string }>(
+  records: readonly T[],
+  limit: number
+): { records: T[]; truncated: boolean } {
+  const boundedLimit = Math.max(0, Math.floor(limit))
+  if (records.length <= boundedLimit) return { records: [...records], truncated: false }
+  const numbered: T[] = []
+  const defaults: T[] = []
+  for (const record of records) {
+    if (normalizeChangeId(record.change) === 'default') defaults.push(record)
+    else numbered.push(record)
+  }
+  const selectedNumbered = numbered.slice(0, boundedLimit)
+  const remaining = Math.max(0, boundedLimit - selectedNumbered.length)
+  return {
+    records: [...selectedNumbered, ...defaults.slice(0, remaining)],
+    truncated: true
+  }
+}
+
 export function normalizeChangeId(change: string): string {
   const value = change.trim()
   if (value.toLowerCase().includes('default')) return 'default'
@@ -1784,8 +1804,9 @@ export class OrcaP4Service implements P4Service {
     }
 
     if (opened.length > MAX_LISTED_FILES) {
-      opened = opened.slice(0, MAX_LISTED_FILES)
-      truncated = true
+      const prioritized = prioritizeOpenedRecords(opened, MAX_LISTED_FILES)
+      opened = prioritized.records
+      truncated = truncated || prioritized.truncated
     }
 
     const localPaths = await resolveLocalPaths(
