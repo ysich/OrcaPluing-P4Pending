@@ -7,6 +7,7 @@ import {
   buildP4Environment,
   MAX_INITIAL_DIFF_FILES,
   buildHistoryChangesArgs,
+  buildHistoryDiffArgs,
   buildRevertArgs,
   buildReopenToDefaultArgs,
   revertPendingFileWithRunner,
@@ -133,7 +134,15 @@ test('builds a unified diff for regular text changes', async () => {
   }
 
   const runner: P4Runner = async (args) => {
-    assert.equal(args[0], 'diff')
+    assert.deepEqual(args, [
+      'diff',
+      '-du',
+      '-dl',
+      '-Od',
+      '-m',
+      '1',
+      'D:\\xgame_new\\Activity.SeasonTask.cs'
+    ])
     return {
       code: 0,
       stdout: '--- //depot/Activity.SeasonTask.cs\n+++ D:\\xgame_new\\Activity.SeasonTask.cs\n@@ -1 +1 @@\n-old\n+new\n',
@@ -224,6 +233,17 @@ test('lazy-loads diff sections after the initial pending batch', async () => {
   assert.equal(result.sections[MAX_INITIAL_DIFF_FILES - 1].truncated, false)
   assert.equal(result.sections[MAX_INITIAL_DIFF_FILES].truncated, true)
   assert.equal(result.sections[MAX_INITIAL_DIFF_FILES].text, '')
+})
+
+test('ignores line-ending-only noise in submitted history diffs', () => {
+  assert.deepEqual(buildHistoryDiffArgs('3839787'), [
+    'describe',
+    '-du',
+    '-dl',
+    '-m',
+    '200',
+    '3839787'
+  ])
 })
 
 test('parses submitted changelist numbers', () => {

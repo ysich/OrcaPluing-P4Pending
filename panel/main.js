@@ -356,6 +356,11 @@ function diffCopyFilePath(section, file) {
   return file?.localPath || section.depotPath || section.displayPath || ''
 }
 
+function diffCopyFileName(section, file) {
+  if (!section?.depotPath) return ''
+  return fileNameFromPath(file?.displayPath || section.displayPath || section.depotPath || '')
+}
+
 function pendingChangeForDiff() {
   if (activeTab !== 'pending') return null
   const changeId = pendingDiff?.changeId || pendingSelectedId
@@ -378,6 +383,7 @@ function diffRevertFile(section, file) {
 function showDiffContextMenu(section, event) {
   const file = activeDiff()?.files.find((item) => item.depotPath === section.depotPath)
   const copyFilePath = diffCopyFilePath(section, file)
+  const copyFileName = diffCopyFileName(section, file)
   const change = pendingChangeForDiff()
   const revertFile = activeTab === 'pending' ? diffRevertFile(section, file) : null
   const canOpen =
@@ -385,7 +391,7 @@ function showDiffContextMenu(section, event) {
     Boolean(file?.localPath) &&
     !section.action.toLowerCase().includes('delete')
   const canRevertFile = activeTab === 'pending' && Boolean(change && revertFile)
-  contextTarget = { kind: 'diff', section, file, change, revertFile, copyFilePath }
+  contextTarget = { kind: 'diff', section, file, change, revertFile, copyFilePath, copyFileName }
   elements.contextChangeLabel.textContent = section.displayPath || section.depotPath || 'Diff file'
   elements.contextSubmit.hidden = true
   elements.contextResolve.hidden = true
@@ -399,7 +405,8 @@ function showDiffContextMenu(section, event) {
   elements.contextDelete.hidden = true
   elements.contextCopyLineNumber.hidden = true
   elements.contextCopyFilePath.hidden = !copyFilePath
-  elements.contextCopyFileName.hidden = true
+  elements.contextCopyFileName.hidden = !copyFileName
+  elements.contextCopyFileName.disabled = !copyFileName
   elements.contextMenu.classList.remove('modal-context-menu')
   elements.contextOpenFile.hidden = false
   elements.contextOpenFile.disabled = !canOpen
@@ -461,6 +468,7 @@ function clearDiffLineSelection() {
 function showDiffLineContextMenu(section, file, rows, row, event) {
   const reference = formatDiffLineReference(section, rows)
   const copyFilePath = diffCopyFilePath(section, file)
+  const copyFileName = diffCopyFileName(section, file)
   const change = pendingChangeForDiff()
   const revertFile = activeTab === 'pending' ? diffRevertFile(section, file) : null
   const canRevertFile = activeTab === 'pending' && Boolean(change && revertFile)
@@ -473,7 +481,8 @@ function showDiffLineContextMenu(section, file, rows, row, event) {
     row,
     rows,
     lineNumber: reference,
-    copyFilePath
+    copyFilePath,
+    copyFileName
   }
   elements.contextChangeLabel.textContent = reference
   elements.contextSubmit.hidden = true
@@ -488,7 +497,8 @@ function showDiffLineContextMenu(section, file, rows, row, event) {
   elements.contextDelete.hidden = true
   elements.contextCopyLineNumber.hidden = !diffLineNumbers(rows)
   elements.contextCopyFilePath.hidden = !copyFilePath
-  elements.contextCopyFileName.hidden = true
+  elements.contextCopyFileName.hidden = !copyFileName
+  elements.contextCopyFileName.disabled = !copyFileName
   elements.contextMenu.classList.remove('modal-context-menu')
   elements.contextOpenFile.hidden = false
   const canOpen =
@@ -529,11 +539,11 @@ function showResolveFileContextMenu(file, event) {
   positionContextMenu(event)
 }
 
-async function copyResolveFileName(target, event) {
-  if (!target?.fileName) return
+async function copyFileNameValue(fileName, event) {
+  if (!fileName) return
   try {
-    await writeClipboard(target.fileName)
-    showCopyTip('✓ 已复制文件名：' + target.fileName, event.clientX, event.clientY)
+    await writeClipboard(fileName)
+    showCopyTip('✓ 已复制文件名：' + fileName, event.clientX, event.clientY)
   } catch (error) {
     showToast('复制失败：' + errorText(error))
   }
@@ -2282,9 +2292,76 @@ function appendDiffLineBlock(container, items, action) {
   container.append(group)
 }
 
-function appendDiffLines(container, text, action = '') {
+function createSplitDiffSide(item, side, kind) {
+  const sideNode = document.createElement('span')
+  sideNode.className = 'diff-split-side diff-split-side-' + side + (kind ? ' ' + kind : '')
+
+  const row = document.createElement('span')
+  row.className = 'diff-line diff-line-with-numbers diff-split-line'
+  const lineNumber = side === 'old' ? item.oldNumber : item.newNumber
+  const copiedText = diffLineCopyText(item.text || '')
+  const numberCell = document.createElement('span')
+  numberCell.className = 'diff-line-number'
+  numberCell.textContent = Number.isFinite(lineNumber) ? String(lineNumber) : ''
+  const code = document.createElement('span')
+  code.className = 'diff-line-code'
+  code.textContent = copiedText || ' '
+
+  row.append(numberCell, code)
+  row.dataset.diffOldLine = side === 'old' && Number.isFinite(lineNumber) ? String(lineNumber) : ''
+  row.dataset.diffNewLine = side === 'new' && Number.isFinite(lineNumber) ? String(lineNumber) : ''
+  row.dataset.diffLineNumber = Number.isFinite(lineNumber) ? String(lineNumber) : ''
+  row.dataset.diffLineContent = copiedText
+  row.dataset.diffSide = side
+  sideNode.append(row)
+  return sideNode
+}
+
+function createEmptySplitSide(side) {
+  const sideNode = document.createElement('span')
+  sideNode.className = 'diff-split-side diff-split-side-' + side + ' diff-split-side-empty'
+  sideNode.setAttribute('aria-hidden', 'true')
+  return sideNode
+}
+
+function appendSplitDiffRow(container, oldItem, newItem, explicitRowKind = '') {
+  const rowKind = explicitRowKind || (oldItem && newItem ? 'change' : oldItem ? 'delete' : 'add')
+  const oldKind = rowKind === 'context' ? '' : 'diff-delete'
+  const newKind = rowKind === 'context' ? '' : 'diff-add'
+  const row = document.createElement('span')
+  row.className = 'diff-split-row diff-split-row-' + rowKind
+
+  const gutter = document.createElement('span')
+  gutter.className = 'diff-split-gutter'
+  gutter.setAttribute('aria-hidden', 'true')
+
+  row.append(
+    oldItem ? createSplitDiffSide(oldItem, 'old', oldKind) : createEmptySplitSide('old'),
+    gutter,
+    newItem ? createSplitDiffSide(newItem, 'new', newKind) : createEmptySplitSide('new')
+  )
+  container.append(row)
+}
+
+function appendSplitDiffChange(container, items) {
+  const removed = items.filter((item) => item.text.startsWith('-'))
+  const added = items.filter((item) => item.text.startsWith('+'))
+  const pairCount = Math.max(removed.length, added.length)
+  for (let index = 0; index < pairCount; index += 1) {
+    appendSplitDiffRow(container, removed[index] || null, added[index] || null)
+  }
+}
+
+function appendSplitDiffFullLine(container, text, kind = '') {
+  const row = document.createElement('span')
+  row.className = 'diff-split-full'
+  row.append(createDiffLine({ text }, kind))
+  container.append(row)
+}
+
+function parseUnifiedDiffEntries(text) {
   const lines = String(text || '').replace(/\u0000/g, '').replace(/\r\n/g, '\n').split('\n')
-  const fragment = document.createDocumentFragment()
+  const entries = []
   let pendingBlock = []
   let inHunk = false
   let oldLine = null
@@ -2292,7 +2369,7 @@ function appendDiffLines(container, text, action = '') {
 
   const flushBlock = () => {
     if (pendingBlock.length === 0) return
-    appendDiffLineBlock(fragment, pendingBlock, action)
+    entries.push({ type: 'change', items: pendingBlock })
     pendingBlock = []
   }
 
@@ -2310,7 +2387,7 @@ function appendDiffLines(container, text, action = '') {
       const range = parseHunkRange(line)
       oldLine = range?.oldLine ?? null
       newLine = range?.newLine ?? null
-      fragment.append(createDiffLine({ text: line }, 'diff-hunk'))
+      entries.push({ type: 'hunk', text: line })
       continue
     }
 
@@ -2328,24 +2405,83 @@ function appendDiffLines(container, text, action = '') {
 
     if (inHunk && line.startsWith(' ')) {
       flushBlock()
-      fragment.append(
-        createDiffLine(
-          { text: line, oldNumber: oldLine, newNumber: newLine },
-          '',
-          { stripPrefix: true }
-        )
-      )
+      entries.push({
+        type: 'context',
+        item: { text: line, oldNumber: oldLine, newNumber: newLine }
+      })
       if (oldLine !== null) oldLine += 1
       if (newLine !== null) newLine += 1
       continue
     }
 
     flushBlock()
-    fragment.append(createDiffLine({ text: line }, ''))
+    entries.push({ type: 'meta', text: line })
   }
 
   flushBlock()
+  return entries
+}
+
+function appendInlineDiffEntries(container, entries, action) {
+  const fragment = document.createDocumentFragment()
+  for (const entry of entries) {
+    if (entry.type === 'hunk') {
+      fragment.append(createDiffLine({ text: entry.text }, 'diff-hunk'))
+    } else if (entry.type === 'context') {
+      fragment.append(createDiffLine(entry.item, '', { stripPrefix: true }))
+    } else if (entry.type === 'change') {
+      appendDiffLineBlock(fragment, entry.items, action)
+    } else {
+      fragment.append(createDiffLine({ text: entry.text }, ''))
+    }
+  }
   container.append(fragment)
+}
+
+function appendSplitDiffEntries(container, entries) {
+  const split = document.createElement('span')
+  split.className = 'diff-split'
+  split.setAttribute('role', 'group')
+  split.setAttribute('aria-label', '旧版本与当前版本左右对照')
+
+  const header = document.createElement('span')
+  header.className = 'diff-split-head'
+  const oldLabel = document.createElement('span')
+  oldLabel.textContent = '旧版本'
+  const headerGutter = document.createElement('span')
+  headerGutter.className = 'diff-split-head-gutter'
+  headerGutter.setAttribute('aria-hidden', 'true')
+  const newLabel = document.createElement('span')
+  newLabel.textContent = '新版本'
+  header.append(oldLabel, headerGutter, newLabel)
+  split.append(header)
+
+  for (const entry of entries) {
+    if (entry.type === 'hunk') {
+      appendSplitDiffFullLine(split, entry.text, 'diff-hunk')
+    } else if (entry.type === 'context') {
+      appendSplitDiffRow(
+        split,
+        { text: entry.item.text, oldNumber: entry.item.oldNumber, newNumber: null },
+        { text: entry.item.text, oldNumber: null, newNumber: entry.item.newNumber },
+        'context'
+      )
+    } else if (entry.type === 'change') {
+      appendSplitDiffChange(split, entry.items)
+    } else {
+      appendSplitDiffFullLine(split, entry.text)
+    }
+  }
+  container.append(split)
+}
+
+function appendDiffLines(container, text, action = '', options = {}) {
+  const entries = parseUnifiedDiffEntries(text)
+  if (options.split && entries.some((entry) => entry.type === 'hunk')) {
+    appendSplitDiffEntries(container, entries)
+    return
+  }
+  appendInlineDiffEntries(container, entries, action)
 }
 
 function diffSectionKey(section) {
@@ -2383,6 +2519,7 @@ function renderDiffSectionContent(content, section, state) {
     message.className = 'diff-line diff-meta'
     message.textContent = '\u6b63\u5728\u52a0\u8f7d\u8be5\u6587\u4ef6 diff\u2026'
     content.append(message)
+    content.dispatchEvent(new Event('diff-rendered'))
     return
   }
 
@@ -2391,6 +2528,7 @@ function renderDiffSectionContent(content, section, state) {
     message.className = 'diff-line diff-meta'
     message.textContent = `\u52a0\u8f7d\u5931\u8d25\uff1a${state.error}`
     content.append(message)
+    content.dispatchEvent(new Event('diff-rendered'))
     return
   }
 
@@ -2401,8 +2539,10 @@ function renderDiffSectionContent(content, section, state) {
   appendDiffLines(
     content,
     effective.text || fallbackText,
-    effective.action
+    effective.action,
+    { split: true }
   )
+  content.dispatchEvent(new Event('diff-rendered'))
 }
 
 async function loadPendingFileDiff(section, content, meta) {
@@ -2469,6 +2609,161 @@ function applyDiffFileFilter() {
     if (visible) visibleCount += 1
   }
   elements.diffFileFilterEmpty.hidden = !(query && visibleCount === 0)
+}
+
+function escapeDiffSearchPattern(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+function clearDiffSearchHighlights(content) {
+  const parents = new Set()
+  for (const mark of Array.from(content.querySelectorAll('mark.diff-find-match'))) {
+    const parent = mark.parentNode
+    if (!parent) continue
+    parent.replaceChild(document.createTextNode(mark.textContent || ''), mark)
+    parents.add(parent)
+  }
+  for (const parent of parents) parent.normalize()
+}
+
+function applyDiffSearchHighlights(content, query) {
+  clearDiffSearchHighlights(content)
+  if (!query) return []
+
+  const pattern = new RegExp(escapeDiffSearchPattern(query), 'gi')
+  const matches = []
+  for (const code of content.querySelectorAll('.diff-line-code')) {
+    const row = code.closest('.diff-line-with-numbers')
+    const text = row?.dataset.diffLineContent ?? (code.textContent || '')
+    if (!text) continue
+
+    const found = Array.from(text.matchAll(pattern))
+    if (found.length === 0) continue
+
+    const fragment = document.createDocumentFragment()
+    let cursor = 0
+    for (const match of found) {
+      const start = match.index ?? 0
+      const end = start + match[0].length
+      if (start > cursor) fragment.append(document.createTextNode(text.slice(cursor, start)))
+      const mark = document.createElement('mark')
+      mark.className = 'diff-find-match'
+      mark.textContent = match[0]
+      fragment.append(mark)
+      matches.push(mark)
+      cursor = end
+    }
+    if (cursor < text.length) fragment.append(document.createTextNode(text.slice(cursor)))
+    code.replaceChildren(fragment)
+  }
+  return matches
+}
+
+function createDiffFinder(section, content) {
+  const finder = document.createElement('div')
+  finder.className = 'diff-find'
+  finder.setAttribute('role', 'search')
+
+  const input = document.createElement('input')
+  input.type = 'search'
+  input.className = 'diff-find-input'
+  input.placeholder = '在 diff 中查找'
+  input.autocomplete = 'off'
+  input.spellcheck = false
+  input.setAttribute('aria-label', `在 ${section.displayPath || 'diff'} 内查找`)
+
+  const count = document.createElement('span')
+  count.className = 'diff-find-count'
+  count.setAttribute('aria-live', 'polite')
+
+  const previous = document.createElement('button')
+  previous.type = 'button'
+  previous.className = 'diff-find-button'
+  previous.textContent = '↑'
+  previous.title = '上一个匹配 (Shift+Enter)'
+  previous.setAttribute('aria-label', '上一个匹配')
+  previous.disabled = true
+
+  const next = document.createElement('button')
+  next.type = 'button'
+  next.className = 'diff-find-button'
+  next.textContent = '↓'
+  next.title = '下一个匹配 (Enter)'
+  next.setAttribute('aria-label', '下一个匹配')
+  next.disabled = true
+
+  finder.append(input, count, previous, next)
+
+  let matches = []
+  let activeIndex = -1
+
+  const setActive = (index, scroll) => {
+    for (const mark of matches) mark.classList.remove('is-current')
+    if (matches.length === 0) {
+      activeIndex = -1
+      count.textContent = input.value ? '0/0' : ''
+      previous.disabled = true
+      next.disabled = true
+      return
+    }
+
+    activeIndex = ((index % matches.length) + matches.length) % matches.length
+    const active = matches[activeIndex]
+    active.classList.add('is-current')
+    count.textContent = `${activeIndex + 1}/${matches.length}`
+    previous.disabled = false
+    next.disabled = false
+    if (scroll) active.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }
+
+  const refresh = (options = {}) => {
+    const previousIndex = activeIndex
+    matches = applyDiffSearchHighlights(content, input.value)
+    if (matches.length === 0) {
+      setActive(-1, false)
+      return
+    }
+    const targetIndex = options.reset
+      ? 0
+      : Math.min(Math.max(previousIndex, 0), matches.length - 1)
+    setActive(targetIndex, options.scroll !== false)
+  }
+
+  const step = (delta) => {
+    if (matches.length === 0) return
+    setActive(activeIndex + delta, true)
+  }
+
+  input.addEventListener('input', () => refresh({ reset: true, scroll: true }))
+  input.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault()
+      step(event.shiftKey ? -1 : 1)
+    } else if (event.key === 'Escape') {
+      event.preventDefault()
+      event.stopPropagation()
+      if (input.value) {
+        input.value = ''
+        refresh({ reset: true, scroll: false })
+      } else {
+        input.blur()
+      }
+    }
+  })
+  previous.addEventListener('click', () => {
+    step(-1)
+    input.focus()
+  })
+  next.addEventListener('click', () => {
+    step(1)
+    input.focus()
+  })
+  content.addEventListener('diff-rendered', () => {
+    refresh({ reset: false, scroll: false })
+  })
+
+  refresh({ reset: true, scroll: false })
+  return finder
 }
 
 function appendDiff(diff) {
@@ -2566,6 +2861,11 @@ function appendDiff(diff) {
     renderDiffSectionContent(content, section, state)
     const file = activeDiff()?.files.find((item) => item.depotPath === section.depotPath) ?? null
     const allRows = () => Array.from(content.querySelectorAll('.diff-line-with-numbers'))
+    const rowsForAnchor = (anchor) => {
+      const rows = allRows()
+      const side = anchor?.dataset.diffSide
+      return side ? rows.filter((row) => row.dataset.diffSide === side) : rows
+    }
     const setSelection = (rows) => {
       for (const selected of selectedDiffLines) selected.classList.remove('diff-line-selected')
       selectedDiffLines = [...new Set(rows)]
@@ -2576,7 +2876,7 @@ function appendDiff(diff) {
       diffSelectionAnchor = row
     }
     const selectRange = (row) => {
-      const rows = allRows()
+      const rows = rowsForAnchor(diffSelectionAnchor)
       const anchorIndex = rows.indexOf(diffSelectionAnchor)
       const rowIndex = rows.indexOf(row)
       if (anchorIndex < 0 || rowIndex < 0) {
@@ -2610,7 +2910,7 @@ function appendDiff(diff) {
       if (!dragAnchor || !(event.buttons & 1)) return
       const row = event.target.closest?.('.diff-line-with-numbers')
       if (!row) return
-      const rows = allRows()
+      const rows = rowsForAnchor(dragAnchor)
       const start = rows.indexOf(dragAnchor)
       const end = rows.indexOf(row)
       if (start < 0 || end < 0) return
@@ -2656,12 +2956,14 @@ function appendDiff(diff) {
     }
 
     details.addEventListener('contextmenu', (event) => {
+      if (event.target.closest?.('.diff-find')) return
       if (window.getSelection()?.toString()) return
       event.preventDefault()
       event.stopPropagation()
       showDiffContextMenu(section, event)
     })
-    details.append(summary, content)
+    const finder = createDiffFinder(section, content)
+    details.append(summary, finder, content)
     elements.diff.append(details)
   })
   applyDiffFileFilter()
@@ -2679,7 +2981,7 @@ function renderDetail() {
     ? `变更文件 · ${changeLabel(selected)}`
     : 'DIFF · HISTORY'
   elements.detailHint.textContent = activeTab === 'pending'
-    ? '点击文件标题展开/收起 diff；拖动行号列或 Shift+点击选范围；代码区可拖选文本；右键可复制或 Revert 文件。'
+    ? '点击文件标题展开左右对照 diff；可用文件内查找框定位代码；拖动行号列或 Shift+点击选范围；代码区可拖选文本并右键复制或 Revert。'
     : 'History 只读；右键历史行可复制 CL 号或 Merge 到其他分支。'
 
   appendDiff(diff)
@@ -3030,9 +3332,13 @@ elements.contextCopyFilePath.addEventListener('click', (event) => {
 elements.contextCopyFileName.addEventListener('click', (event) => {
   const target = contextTarget
   hideContextMenu()
-  if (target?.kind === 'resolve-file') {
-    void copyResolveFileName(target, event)
-  }
+  const fileName =
+    target?.kind === 'resolve-file'
+      ? target.fileName
+      : target?.kind === 'diff' || target?.kind === 'diff-line'
+        ? target.copyFileName
+        : ''
+  if (fileName) void copyFileNameValue(fileName, event)
 })
 
 elements.submitForm.addEventListener('submit', (event) => {

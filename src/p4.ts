@@ -656,6 +656,10 @@ export function buildHistoryChangesArgs(limit: number): string[] {
   return ['changes', '-s', 'submitted', '-l', '-t', '-m', String(limit + 1), '...']
 }
 
+export function buildHistoryDiffArgs(changeId: string, fileLimit = 200): string[] {
+  return ['describe', '-du', '-dl', '-m', String(fileLimit), changeId]
+}
+
 export function parseHistorySummaries(output: string): HistoryChange[] {
   const lines = normalizeNewlines(output).split('\n')
   const changes: HistoryChange[] = []
@@ -1242,7 +1246,7 @@ async function diffRegularFiles(
   for (let offset = 0; offset < withPath.length; offset += 50) {
     const chunk = withPath.slice(offset, offset + 50)
     const result = await runner(
-      ['diff', '-du', '-Od', '-m', String(chunk.length), ...chunk.map((file) => file.localPath)],
+      ['diff', '-du', '-dl', '-Od', '-m', String(chunk.length), ...chunk.map((file) => file.localPath)],
       { cwd }
     )
     const output = [result.stdout, result.stderr].filter((part) => part.trim()).join('\n').trim()
@@ -2625,10 +2629,8 @@ export class OrcaP4Service implements P4Service {
   }): Promise<HistoryDiff> {
     const workspace = await this.resolveWorkspace(input.workspaceId)
     const runner = await this.runner()
-    const describeResult = await runner(
-      ['describe', '-du', '-m', '200', input.changeId],
-      { cwd: workspace.path }
-    )
+    const describeArgs = buildHistoryDiffArgs(input.changeId)
+    const describeResult = await runner(describeArgs, { cwd: workspace.path })
     if (describeResult.code !== 0) {
       throw commandFailure(['describe', '-du', input.changeId], describeResult)
     }
