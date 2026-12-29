@@ -21,6 +21,7 @@ const elements = {
   diffDividerLabel: document.getElementById('diff-divider-label'),
   diff: document.getElementById('diff'),
   contextOpenFile: document.getElementById('context-open-file'),
+  contextShowInExplorer: document.getElementById('context-show-in-explorer'),
   contextRevertFile: document.getElementById('context-revert-file'),
   detailHint: document.getElementById('detail-hint'),
   loading: document.getElementById('loading'),
@@ -317,6 +318,7 @@ function showContextMenu(change, event, row, kind) {
     : 'History · 可 Merge'
   elements.contextChangeLabel.textContent = `${changeLabel(change)} · ${suffix}`
   elements.contextOpenFile.hidden = true
+  elements.contextShowInExplorer.hidden = true
   elements.contextRevertFile.hidden = true
   elements.contextCopy.hidden = false
   elements.contextCopyLine.hidden = true
@@ -353,7 +355,7 @@ function showContextMenu(change, event, row, kind) {
 }
 
 function diffCopyFilePath(section, file) {
-  return file?.localPath || section.depotPath || section.displayPath || ''
+  return String(file?.localPath || section?.localPath || '').trim()
 }
 
 function diffCopyFileName(section, file) {
@@ -384,6 +386,8 @@ function showDiffContextMenu(section, event) {
   const file = activeDiff()?.files.find((item) => item.depotPath === section.depotPath)
   const copyFilePath = diffCopyFilePath(section, file)
   const copyFileName = diffCopyFileName(section, file)
+  const workspaceId = activeSnapshot()?.workspace?.id || ''
+  const canShowInExplorer = Boolean(copyFilePath && workspaceId)
   const change = pendingChangeForDiff()
   const revertFile = activeTab === 'pending' ? diffRevertFile(section, file) : null
   const canOpen =
@@ -391,7 +395,17 @@ function showDiffContextMenu(section, event) {
     Boolean(file?.localPath) &&
     !section.action.toLowerCase().includes('delete')
   const canRevertFile = activeTab === 'pending' && Boolean(change && revertFile)
-  contextTarget = { kind: 'diff', section, file, change, revertFile, copyFilePath, copyFileName }
+  contextTarget = {
+    kind: 'diff',
+    section,
+    file,
+    change,
+    revertFile,
+    copyFilePath,
+    copyFileName,
+    workspaceId,
+    localPath: canShowInExplorer ? copyFilePath : ''
+  }
   elements.contextChangeLabel.textContent = section.displayPath || section.depotPath || 'Diff file'
   elements.contextSubmit.hidden = true
   elements.contextResolve.hidden = true
@@ -407,6 +421,11 @@ function showDiffContextMenu(section, event) {
   elements.contextCopyFilePath.hidden = !copyFilePath
   elements.contextCopyFileName.hidden = !copyFileName
   elements.contextCopyFileName.disabled = !copyFileName
+  elements.contextShowInExplorer.hidden = !canShowInExplorer
+  elements.contextShowInExplorer.disabled = !canShowInExplorer
+  elements.contextShowInExplorer.title = canShowInExplorer
+    ? '在文件资源管理器中显示此文件'
+    : '该文件没有本地路径'
   elements.contextMenu.classList.remove('modal-context-menu')
   elements.contextOpenFile.hidden = false
   elements.contextOpenFile.disabled = !canOpen
@@ -469,6 +488,8 @@ function showDiffLineContextMenu(section, file, rows, row, event) {
   const reference = formatDiffLineReference(section, rows)
   const copyFilePath = diffCopyFilePath(section, file)
   const copyFileName = diffCopyFileName(section, file)
+  const workspaceId = activeSnapshot()?.workspace?.id || ''
+  const canShowInExplorer = Boolean(copyFilePath && workspaceId)
   const change = pendingChangeForDiff()
   const revertFile = activeTab === 'pending' ? diffRevertFile(section, file) : null
   const canRevertFile = activeTab === 'pending' && Boolean(change && revertFile)
@@ -482,7 +503,9 @@ function showDiffLineContextMenu(section, file, rows, row, event) {
     rows,
     lineNumber: reference,
     copyFilePath,
-    copyFileName
+    copyFileName,
+    workspaceId,
+    localPath: canShowInExplorer ? copyFilePath : ''
   }
   elements.contextChangeLabel.textContent = reference
   elements.contextSubmit.hidden = true
@@ -499,6 +522,11 @@ function showDiffLineContextMenu(section, file, rows, row, event) {
   elements.contextCopyFilePath.hidden = !copyFilePath
   elements.contextCopyFileName.hidden = !copyFileName
   elements.contextCopyFileName.disabled = !copyFileName
+  elements.contextShowInExplorer.hidden = !canShowInExplorer
+  elements.contextShowInExplorer.disabled = !canShowInExplorer
+  elements.contextShowInExplorer.title = canShowInExplorer
+    ? '在文件资源管理器中显示此文件'
+    : '该文件没有本地路径'
   elements.contextMenu.classList.remove('modal-context-menu')
   elements.contextOpenFile.hidden = false
   const canOpen =
@@ -527,6 +555,7 @@ function showResolveFileContextMenu(file, event) {
   elements.contextRevert.hidden = true
   elements.contextDelete.hidden = true
   elements.contextOpenFile.hidden = true
+  elements.contextShowInExplorer.hidden = true
   elements.contextRevertFile.hidden = true
   elements.contextCopy.hidden = true
   elements.contextCopyLine.hidden = true
@@ -3216,6 +3245,20 @@ function refreshActive() {
     : refreshHistory({ preserveSelection: true })
 }
 
+async function showFileInExplorer(workspaceId, localPath) {
+  if (!workspaceId || !localPath) return
+  try {
+    await orca.plugin.request(
+      'p4.file.showInExplorer',
+      { workspaceId, localPath },
+      { timeoutMs: 30000 }
+    )
+    showToast(`已在文件资源管理器中显示 ${fileNameFromPath(localPath)}`)
+  } catch (error) {
+    showToast(`无法在文件资源管理器中显示：${errorText(error)}`)
+  }
+}
+
 async function openFile(depotPath) {
   if (!pendingSnapshot) return
   pendingError = null
@@ -3293,6 +3336,17 @@ elements.contextOpenFile.addEventListener('click', () => {
   hideContextMenu()
   if ((target?.kind === 'diff' || target?.kind === 'diff-line') && target.file && !elements.contextOpenFile.disabled) {
     void openFile(target.file.depotPath)
+  }
+})
+elements.contextShowInExplorer.addEventListener('click', () => {
+  const target = contextTarget
+  hideContextMenu()
+  if (
+    (target?.kind === 'diff' || target?.kind === 'diff-line') &&
+    target.workspaceId &&
+    target.localPath
+  ) {
+    void showFileInExplorer(target.workspaceId, target.localPath)
   }
 })
 elements.contextRevertFile.addEventListener('click', () => {

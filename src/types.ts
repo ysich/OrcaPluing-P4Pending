@@ -279,6 +279,7 @@ export type P4Service = {
   listHistory(input?: { workspaceId?: string; limit?: number }): Promise<HistorySnapshot>
   getHistoryDiff(input: { workspaceId: string; changeId: string }): Promise<HistoryDiff>
   openFile(input: { workspaceId: string; depotPath: string }): Promise<{ opened: true }>
+  showInExplorer(input: { workspaceId: string; localPath: string }): Promise<{ shown: true }>
   submitChange(input: {
     workspaceId: string
     changeId: string

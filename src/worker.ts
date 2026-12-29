@@ -24,6 +24,7 @@ export function activateWith(orca: OrcaWorkerApi, service: P4Service): void {
   orca.panels.handle('p4.pending.revertFile', async (input) => service.revertFile(input))
   orca.panels.handle('p4.pending.delete', async (input) => service.deleteChange(input))
   orca.panels.handle('p4.file.open', async (input) => service.openFile(input))
+  orca.panels.handle('p4.file.showInExplorer', async (input) => service.showInExplorer(input))
   orca.panels.handle('p4.pending.submit', async (input) => service.submitChange(input))
   orca.panels.handle('p4.pending.resolves', async (input) => service.listPendingResolves(input))
   orca.panels.handle('p4.pending.resolve', async (input) => service.resolvePendingFile(input))

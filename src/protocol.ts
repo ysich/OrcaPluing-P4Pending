@@ -96,6 +96,11 @@ declare module 'orca' {
       input: { workspaceId: string; depotPath: string }
       output: { opened: true }
     }
+    /** Reveals one workspace file in the operating system's file manager. */
+    'p4.file.showInExplorer': {
+      input: { workspaceId: string; localPath: string }
+      output: { shown: true }
+    }
     /** Submits a numbered pending changelist with an edited description. */
     'p4.pending.submit': {
       input: { workspaceId: string; changeId: string; description: string }

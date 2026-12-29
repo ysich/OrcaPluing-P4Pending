@@ -8,6 +8,8 @@ import {
   MAX_INITIAL_DIFF_FILES,
   buildHistoryChangesArgs,
   buildHistoryDiffArgs,
+  buildFileExplorerLaunch,
+  attachResolvedLocalPaths,
   buildRevertArgs,
   buildReopenToDefaultArgs,
   revertPendingFileWithRunner,
@@ -154,6 +156,21 @@ test('builds a unified diff for regular text changes', async () => {
   assert.equal(result.fileCount, 1)
   assert.equal(result.binaryFileCount, 0)
   assert.match(result.text, /\+new/)
+})
+
+test('builds file-explorer reveal commands for each platform', () => {
+  assert.deepEqual(buildFileExplorerLaunch('win32', 'D:\\xgame_new\\a.cs'), {
+    command: 'explorer.exe',
+    args: ['/select,', 'D:\\xgame_new\\a.cs']
+  })
+  assert.deepEqual(buildFileExplorerLaunch('darwin', '/work/a.cs'), {
+    command: 'open',
+    args: ['-R', '/work/a.cs']
+  })
+  assert.deepEqual(buildFileExplorerLaunch('linux', '/work/a.cs'), {
+    command: 'xdg-open',
+    args: ['/work']
+  })
 })
 
 test('forwards stdin to the p4 runner', async () => {
@@ -653,6 +670,33 @@ test('parses submitted history summaries and descriptions', () => {
   )
   assert.equal(described, 'Submitted history item')
 })
+test('attaches absolute local paths to submitted history files', () => {
+  const files = [
+    {
+      depotPath: '//depot/a.cs',
+      localPath: '',
+      displayPath: '//depot/a.cs',
+      action: 'edit',
+      fileType: '',
+      isBinary: false
+    },
+    {
+      depotPath: '//depot/unmapped.cs',
+      localPath: '',
+      displayPath: '//depot/unmapped.cs',
+      action: 'delete',
+      fileType: '',
+      isBinary: false
+    }
+  ]
+  const mapped = attachResolvedLocalPaths(
+    files,
+    new Map([['//depot/a.cs', 'D:\\xgame_new\\a.cs']])
+  )
+  assert.equal(mapped[0].localPath, 'D:\\xgame_new\\a.cs')
+  assert.equal(mapped[1].localPath, '')
+})
+
 test('splits unified and describe output into per-file diff sections', () => {
   const unified = parseUnifiedDiffSections(
     [

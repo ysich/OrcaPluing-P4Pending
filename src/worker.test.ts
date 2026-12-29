@@ -6,6 +6,7 @@ import type { P4Service } from './types'
 
 test('registers the list, diff, merge, resolve, file-revert, open-file and submit handlers', async () => {
   let openedPath = ''
+  let shownInExplorerPath = ''
   let submittedDescription = ''
   let revertedPaths: string[] = []
   let revertedFilePath = ''
@@ -95,6 +96,10 @@ test('registers the list, diff, merge, resolve, file-revert, open-file and submi
     openFile: async ({ depotPath }) => {
       openedPath = depotPath
       return { opened: true }
+    },
+    showInExplorer: async ({ localPath }) => {
+      shownInExplorerPath = localPath
+      return { shown: true }
     },
     submitChange: async ({ changeId, description }) => {
       submittedDescription = description
@@ -288,6 +293,17 @@ test('registers the list, diff, merge, resolve, file-revert, open-file and submi
   assert.equal(
     openedPath,
     '//paproj/trunk/Assets/Scripts/App/MainCity/Activity/Activity.SeasonTask.cs'
+  )
+  assert.deepEqual(
+    await worker.request('p4.file.showInExplorer', {
+      workspaceId: 'workspace-xgame',
+      localPath: 'D:\\xgame_new\\Assets\\Scripts\\App\\MainCity\\Activity\\Activity.SeasonTask.cs'
+    }),
+    { shown: true }
+  )
+  assert.equal(
+    shownInExplorerPath,
+    'D:\\xgame_new\\Assets\\Scripts\\App\\MainCity\\Activity\\Activity.SeasonTask.cs'
   )
   assert.deepEqual(
     await worker.request('p4.pending.submit', {

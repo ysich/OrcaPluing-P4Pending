@@ -1,8 +1,8 @@
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
 import type {
   DeleteChangeResult,
@@ -977,6 +977,42 @@ export function createExecP4Runner(executable: string): P4Runner {
     })
 }
 
+export function buildFileExplorerLaunch(
+  platform: string,
+  localPath: string
+): { command: string; args: string[] } {
+  if (platform === 'win32') {
+    return { command: 'explorer.exe', args: ['/select,', localPath] }
+  }
+  if (platform === 'darwin') {
+    return { command: 'open', args: ['-R', localPath] }
+  }
+  return { command: 'xdg-open', args: [dirname(localPath)] }
+}
+
+function launchFileExplorer(localPath: string): Promise<void> {
+  const { command, args } = buildFileExplorerLaunch(process.platform, localPath)
+  return new Promise((resolveLaunch, rejectLaunch) => {
+    const child = spawn(command, args, {
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: false
+    })
+    let settled = false
+    child.once('error', (error) => {
+      if (settled) return
+      settled = true
+      rejectLaunch(error)
+    })
+    child.once('spawn', () => {
+      if (settled) return
+      settled = true
+      child.unref()
+      resolveLaunch()
+    })
+  })
+}
+
 function commandFailure(args: readonly string[], result: P4CommandResult): Error {
   if (result.spawnErrorCode === 'ENOENT') {
     return pluginError(
@@ -1002,6 +1038,16 @@ function workspaceRelative(root: string, localPath: string): string {
   return basename(localPath)
 }
 
+export function attachResolvedLocalPaths(
+  files: readonly PendingFile[],
+  localPaths: ReadonlyMap<string, string>
+): PendingFile[] {
+  return files.map((file) => ({
+    ...file,
+    localPath: localPaths.get(file.depotPath) || file.localPath
+  }))
+}
+
 async function resolveLocalPaths(
   runner: P4Runner,
   cwd: string,
@@ -1023,7 +1069,8 @@ async function resolveLocalPaths(
         ['-F', '%depotFile%|%localPath%', 'where', ...chunks[index]],
         { cwd }
       )
-      if (command.code !== 0) continue
+      // `p4 where` exits 1 when any path is unmapped, but still prints mappings for the rest.
+      if (!command.stdout.trim()) continue
       for (const fields of parseP4Records(command.stdout)) {
         if (fields.length >= 2 && fields[0]) {
           result.set(fields[0], fields[1] ?? '')
@@ -2639,7 +2686,7 @@ export class OrcaP4Service implements P4Service {
       ['-F', '%depotFile%|%action%', 'describe', '-s', input.changeId],
       { cwd: workspace.path }
     )
-    const files: PendingFile[] =
+    const depotFiles: PendingFile[] =
       filesResult.code === 0
         ? parseP4Records(filesResult.stdout)
             .filter((fields) => fields.length >= 2 && fields[0]?.startsWith('//'))
@@ -2652,6 +2699,12 @@ export class OrcaP4Service implements P4Service {
               isBinary: false
             }))
         : []
+    const localPaths = await resolveLocalPaths(
+      runner,
+      workspace.path,
+      depotFiles.map((file) => file.depotPath)
+    )
+    const files = attachResolvedLocalPaths(depotFiles, localPaths)
 
     const parsedSections = parseDescribeDiffSections(describeResult.stdout)
     const rawSections: DiffSection[] = files.map((file) => {
@@ -2703,6 +2756,44 @@ export class OrcaP4Service implements P4Service {
       input.depotPath,
       input.strategy
     )
+  }
+
+  async showInExplorer(input: {
+    workspaceId: string
+    localPath: string
+  }): Promise<{ shown: true }> {
+    const workspace = await this.resolveWorkspace(input.workspaceId)
+    const requested = String(input.localPath || '').trim()
+    if (!requested) {
+      throw pluginError('invalid_params', 'No local path is available for this file.')
+    }
+    if (!isAbsolute(requested)) {
+      throw pluginError('invalid_params', 'The file path must be absolute.')
+    }
+
+    const localPath = resolve(requested)
+    const rel = relative(resolve(workspace.path), localPath)
+    if (rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+      throw pluginError('action_failed', 'The selected file is outside the current workspace.')
+    }
+
+    try {
+      const info = await stat(localPath)
+      if (!info.isFile()) throw new Error('not a regular file')
+    } catch {
+      throw pluginError(
+        'action_failed',
+        'The local file does not exist. Unsynced or deleted files cannot be shown in Explorer.'
+      )
+    }
+
+    try {
+      await launchFileExplorer(localPath)
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error)
+      throw pluginError('unavailable', `Unable to open File Explorer: ${detail}`)
+    }
+    return { shown: true }
   }
 
   async submitChange(input: {
